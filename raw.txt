@@ -1,0 +1,37 @@
+sudo groupadd cloudadmin      # full access to everything
+sudo groupadd cloudusers      # baseline group for all regular users
+
+# Per-folder access groups (for fine-grained control)
+sudo groupadd grp_library
+sudo groupadd grp_stream
+sudo groupadd grp_curated
+sudo groupadd grp_inbox
+sudo groupadd grp_backups
+sudo groupadd grp_git
+
+# Root owns everything at top; groups get specific folders
+sudo chown root:cloudadmin /srv/cloud
+
+sudo chgrp -R grp_library  /srv/cloud/library
+sudo chgrp -R grp_stream   /srv/cloud/stream
+sudo chgrp -R grp_curated  /srv/cloud/curated
+sudo chgrp -R grp_inbox    /srv/cloud/inbox
+sudo chgrp -R grp_backups  /srv/cloud/backups
+sudo chgrp -R grp_git      /srv/cloud/git
+sudo chgrp -R cloudadmin   /srv/cloud/immich
+
+# Permissions: Top level: root rwx, cloudadmin group rx, others rx
+sudo chmod 2755 /srv/cloud
+
+# Shared folders: group can read/write, setgid so new files inherit group
+sudo chmod -R 2775 /srv/cloud/library
+sudo chmod -R 2775 /srv/cloud/stream
+sudo chmod -R 2775 /srv/cloud/curated
+sudo chmod -R 2775 /srv/cloud/inbox
+
+# Restricted folders: group access only, no "others"
+sudo chmod -R 2770 /srv/cloud/backups
+sudo chmod -R 2770 /srv/cloud/git
+sudo chmod -R 2770 /srv/cloud/immich
+
+
