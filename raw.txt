@@ -1,4 +1,65 @@
 ```
+
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+    echo "Usage: $0 <username>"
+    exit 1
+fi
+
+USER_NAME="$1"
+
+INBOX_BASE="/srv/cloud/inbox"
+BACKUP_BASE="/srv/cloud/backups"
+
+USER_INBOX="$INBOX_BASE/$USER_NAME"
+USER_BACKUP="$BACKUP_BASE/$USER_NAME"
+
+GROUPS="cloudusers,grp_inbox,grp_stream,grp_curated,grp_library"
+
+# Create user if missing
+if id "$USER_NAME" >/dev/null 2>&1; then
+    echo "User '$USER_NAME' already exists"
+else
+    sudo useradd -m -s /bin/bash "$USER_NAME"
+    echo "Created user '$USER_NAME'"
+    echo "Set password for '$USER_NAME':"
+    sudo passwd "$USER_NAME"
+fi
+
+# Add to groups
+sudo usermod -aG "$GROUPS" "$USER_NAME"
+echo "Added '$USER_NAME' to groups: $GROUPS"
+
+# Create personal directories
+sudo mkdir -p "$USER_INBOX"
+sudo mkdir -p "$USER_BACKUP"
+
+# Inbox: owned by user, group = grp_inbox, private
+sudo chown "$USER_NAME":grp_inbox "$USER_INBOX"
+sudo chmod 700 "$USER_INBOX"
+
+# Backup: owned by user, group = grp_backups, private
+sudo chown "$USER_NAME":grp_backups "$USER_BACKUP"
+sudo chmod 700 "$USER_BACKUP"
+
+echo "Created:"
+echo "  $USER_INBOX"
+echo "  $USER_BACKUP"
+
+echo "Done."
+echo
+echo "Verify with:"
+echo "  id $USER_NAME"
+echo "  ls -ld $USER_INBOX"
+echo "  ls -ld $USER_BACKUP"
+
+
+
+
+
+
 sudo mkdir -p /srv/cloud
 sudo mount /dev/sdb1 /srv/cloud
 df -h /srv/cloud
