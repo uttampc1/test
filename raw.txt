@@ -1,8 +1,41 @@
-def classify_file(path):
+#!/usr/bin/env python3
+
+from pathlib import Path
+import subprocess
+import sys
+
+
+def scan_input(input_path):
+    p = Path(input_path)
+
+    if not p.exists():
+        raise FileNotFoundError(f"Input path does not exist: {input_path}")
+
+    if p.is_file():
+        return [p.resolve()]
+
+    if p.is_dir():
+        files = [x.resolve() for x in p.rglob("*") if x.is_file()]
+        return sorted(files)
+
+    return []
+
+
+def get_mime_type(path):
     """
-    Classify file into one of:
-    photos, videos, music, docs, unknown
+    Return MIME type using the `file` command.
+    Example: image/jpeg, video/mp4, application/pdf
     """
+    result = subprocess.run(
+        ["file", "--brief", "--mime-type", str(path)],
+        capture_output=True,
+        text=True,
+        check=True
+    )
+    return result.stdout.strip()
+
+
+def classify_file(path, mime_type):
     ext = path.suffix.lower()
 
     photo_exts = {
@@ -23,38 +56,67 @@ def classify_file(path):
         ".txt", ".rtf", ".odt", ".ods", ".odp", ".epub"
     }
 
-    if ext in photo_exts:
+    archive_exts = {
+        ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar", ".tgz"
+    }
+
+    code_exts = {
+        ".py", ".sh", ".c", ".cpp", ".h", ".hpp", ".java", ".js", ".ts",
+        ".html", ".htm", ".css", ".json", ".xml", ".yml", ".yaml",
+        ".toml", ".ini", ".conf", ".md", ".sql"
+    }
+
+    diskimage_exts = {
+        ".iso", ".img"
+    }
+
+    if mime_type.startswith("image/") or ext in photo_exts:
         return "photos"
-    if ext in video_exts:
+
+    if mime_type.startswith("video/") or ext in video_exts:
         return "videos"
-    if ext in music_exts:
+
+    if mime_type.startswith("audio/") or ext in music_exts:
         return "music"
-    if ext in doc_exts:
+
+    if (
+        mime_type in {
+            "application/pdf",
+            "text/plain",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/epub+zip",
+        }
+        or ext in doc_exts
+    ):
         return "docs"
 
+    if (
+        mime_type.startswith("application/zip")
+        or mime_type.startswith("application/x-tar")
+        or mime_type.startswith("application/gzip")
+        or mime_type.startswith("application/x-7z-compressed")
+        or mime_type.startswith("application/x-rar")
+        or ext in archive_exts
+    ):
+        return "archives"
+
+    if (
+        mime_type.startswith("text/")
+        or ext in code_exts
+    ):
+        return "code"
+
+    if ext in diskimage_exts or mime_type in {
+        "application/x-iso9660-image"
+    }:
+        return "diskimages"
+
     return "unknown"
-
-
-def scan_input(input_path):
-    """
-    Return a sorted list of files.
-    - If input_path is a file, return [file]
-    - If input_path is a directory, recursively return all files inside it
-    - Ignore non-file entries
-    """
-    p = Path(input_path)
-
-    if not p.exists():
-        raise FileNotFoundError(f"Input path does not exist: {input_path}")
-
-    if p.is_file():
-        return [p.resolve()]
-
-    if p.is_dir():
-        files = [x.resolve() for x in p.rglob("*") if x.is_file()]
-        return sorted(files)
-
-    return []
 
 
 def main():
@@ -72,8 +134,12 @@ def main():
 
     print(f"Found {len(files)} file(s):")
     for f in files:
-        category = classify_file(f)
-        print(f"{category:8} {f}")
+        try:
+            mime_type = get_mime_type(f)
+            category = classify_file(f, mime_type)
+            print(f"{category:10} {mime_type:30} {f}")
+        except Exception as e:
+            print(f"ERROR classifying {f}: {e}")
 
 
 if __name__ == "__main__":
