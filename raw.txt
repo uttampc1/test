@@ -3,55 +3,13 @@
 from pathlib import Path
 import subprocess
 import sys
+from datetime import datetime
+import hashlib
 import sqlite3
+
 
 DB_PATH = "cloud_index.db"
 
-def get_db_connection(db_path):
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-def init_db(conn):
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS files (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            path TEXT NOT NULL,
-            name TEXT NOT NULL,
-            extension TEXT,
-            size_bytes INTEGER NOT NULL,
-            mtime_epoch REAL NOT NULL,
-            mtime_iso TEXT NOT NULL,
-            mime_type TEXT NOT NULL,
-            category TEXT NOT NULL,
-            sha256 TEXT NOT NULL,
-            short_sha256 TEXT NOT NULL,
-            scanned_at TEXT NOT NULL
-        )
-    """)
-    conn.commit()
-
-def insert_file_record(conn, info):
-    conn.execute("""
-        INSERT INTO files (
-            path, name, extension, size_bytes, mtime_epoch, mtime_iso,
-            mime_type, category, sha256, short_sha256, scanned_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        info["path"],
-        info["name"],
-        info["extension"],
-        info["size_bytes"],
-        info["mtime_epoch"],
-        info["mtime_iso"],
-        info["mime_type"],
-        info["category"],
-        info["sha256"],
-        info["short_sha256"],
-        datetime.now().isoformat(sep=" ", timespec="seconds"),
-    ))
-    conn.commit()
 
 def scan_input(input_path):
     p = Path(input_path)
@@ -70,10 +28,6 @@ def scan_input(input_path):
 
 
 def get_mime_type(path):
-    """
-    Return MIME type using the `file` command.
-    Example: image/jpeg, video/mp4, application/pdf
-    """
     result = subprocess.run(
         ["file", "--brief", "--mime-type", str(path)],
         capture_output=True,
@@ -153,18 +107,125 @@ def classify_file(path, mime_type):
     ):
         return "archives"
 
-    if (
-        mime_type.startswith("text/")
-        or ext in code_exts
-    ):
+    if mime_type.startswith("text/") or ext in code_exts:
         return "code"
 
-    if ext in diskimage_exts or mime_type in {
-        "application/x-iso9660-image"
-    }:
+    if ext in diskimage_exts or mime_type in {"application/x-iso9660-image"}:
         return "diskimages"
 
     return "unknown"
+
+
+def compute_sha256(path, chunk_size=1024 * 1024):
+    h = hashlib.sha256()
+
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+
+    full_hash = h.hexdigest()
+    short_hash = full_hash[:12]
+    return full_hash, short_hash
+
+
+def get_basic_file_info(path):
+    stat = path.stat()
+    mime_type = get_mime_type(path)
+    category = classify_file(path, mime_type)
+    sha256, short_sha256 = compute_sha256(path)
+
+    return {
+        "path": str(path),
+        "name": path.name,
+        "extension": path.suffix.lower(),
+        "size_bytes": stat.st_size,
+        "mtime_epoch": stat.st_mtime,
+        "mtime_iso": datetime.fromtimestamp(stat.st_mtime).isoformat(sep=" ", timespec="seconds"),
+        "mime_type": mime_type,
+        "category": category,
+        "sha256": sha256,
+        "short_sha256": short_sha256,
+    }
+
+
+def get_db_connection(db_path):
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            path TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            extension TEXT,
+            size_bytes INTEGER NOT NULL,
+            mtime_epoch REAL NOT NULL,
+            mtime_iso TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            category TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            short_sha256 TEXT NOT NULL,
+            scanned_at TEXT NOT NULL,
+            is_duplicate INTEGER NOT NULL DEFAULT 0,
+            duplicate_of_file_id INTEGER,
+            duplicate_of_path TEXT,
+            duplicate_reason TEXT
+        )
+    """)
+    conn.commit()
+
+
+def find_existing_by_path(conn, path):
+    return conn.execute("""
+        SELECT * FROM files
+        WHERE path = ?
+        LIMIT 1
+    """, (path,)).fetchone()
+
+
+def find_original_by_sha256(conn, sha256):
+    row = conn.execute("""
+        SELECT * FROM files
+        WHERE sha256 = ?
+        ORDER BY is_duplicate ASC, id ASC
+        LIMIT 1
+    """, (sha256,)).fetchone()
+    return row
+
+
+def insert_file_record(conn, info, is_duplicate=0, duplicate_of_file_id=None,
+                       duplicate_of_path=None, duplicate_reason=None):
+    conn.execute("""
+        INSERT INTO files (
+            path, name, extension, size_bytes, mtime_epoch, mtime_iso,
+            mime_type, category, sha256, short_sha256, scanned_at,
+            is_duplicate, duplicate_of_file_id, duplicate_of_path, duplicate_reason
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        info["path"],
+        info["name"],
+        info["extension"],
+        info["size_bytes"],
+        info["mtime_epoch"],
+        info["mtime_iso"],
+        info["mime_type"],
+        info["category"],
+        info["sha256"],
+        info["short_sha256"],
+        datetime.now().isoformat(sep=" ", timespec="seconds"),
+        is_duplicate,
+        duplicate_of_file_id,
+        duplicate_of_path,
+        duplicate_reason,
+    ))
+    conn.commit()
 
 
 def main():
@@ -183,19 +244,46 @@ def main():
         sys.exit(1)
 
     print(f"Found {len(files)} file(s):")
+
     for f in files:
         try:
             info = get_basic_file_info(f)
-            insert_file_record(conn, info)
 
-            print(
-                f"{info['category']:10} "
-                f"{info['mime_type']:30} "
-                f"{info['size_bytes']:10} "
-                f"{info['short_sha256']} "
-                f"{info['mtime_iso']} "
-                f"{info['path']}"
-            )
+            existing_path = find_existing_by_path(conn, info["path"])
+            if existing_path is not None:
+                print(f"SKIP       already_scanned {info['path']}")
+                continue
+
+            existing_hash = find_original_by_sha256(conn, info["sha256"])
+
+            if existing_hash is not None:
+                insert_file_record(
+                    conn,
+                    info,
+                    is_duplicate=1,
+                    duplicate_of_file_id=existing_hash["id"],
+                    duplicate_of_path=existing_hash["path"],
+                    duplicate_reason="exact_sha256_match",
+                )
+
+                print(
+                    f"DUPLICATE  {info['short_sha256']} "
+                    f"NEW={info['path']} "
+                    f"ORIG_ID={existing_hash['id']} "
+                    f"ORIG_PATH={existing_hash['path']}"
+                )
+            else:
+                insert_file_record(conn, info)
+
+                print(
+                    f"{info['category']:10} "
+                    f"{info['mime_type']:30} "
+                    f"{info['size_bytes']:10} "
+                    f"{info['short_sha256']} "
+                    f"{info['mtime_iso']} "
+                    f"{info['path']}"
+                )
+
         except Exception as e:
             print(f"ERROR reading {f}: {e}")
 
@@ -204,4 +292,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
