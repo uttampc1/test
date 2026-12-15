@@ -1,3 +1,40 @@
+def classify_file(path):
+    """
+    Classify file into one of:
+    photos, videos, music, docs, unknown
+    """
+    ext = path.suffix.lower()
+
+    photo_exts = {
+        ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tiff", ".tif",
+        ".heic", ".heif", ".webp", ".raw", ".cr2", ".nef", ".arw", ".dng"
+    }
+
+    video_exts = {
+        ".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".3gp", ".mts"
+    }
+
+    music_exts = {
+        ".mp3", ".flac", ".wav", ".aac", ".m4a", ".ogg", ".opus"
+    }
+
+    doc_exts = {
+        ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx",
+        ".txt", ".rtf", ".odt", ".ods", ".odp", ".epub"
+    }
+
+    if ext in photo_exts:
+        return "photos"
+    if ext in video_exts:
+        return "videos"
+    if ext in music_exts:
+        return "music"
+    if ext in doc_exts:
+        return "docs"
+
+    return "unknown"
+
+
 def scan_input(input_path):
     """
     Return a sorted list of files.
@@ -35,7 +72,8 @@ def main():
 
     print(f"Found {len(files)} file(s):")
     for f in files:
-        print(f)
+        category = classify_file(f)
+        print(f"{category:8} {f}")
 
 
 if __name__ == "__main__":
