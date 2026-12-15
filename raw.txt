@@ -151,6 +151,25 @@ def extract_media_metadata(path, category, mtime_iso):
         "title": None,
         "image_width": None,
         "image_height": None,
+
+        "file_modify_date": None,
+        "file_access_date": None,
+        "file_inode_change_date": None,
+
+        "modify_date": None,
+        "create_date": None,
+        "datetime_original": None,
+        "subsec_datetime_original": None,
+        "subsec_create_date": None,
+
+        "make": None,
+        "model": None,
+        "software": None,
+        "orientation": None,
+
+        "gps_latitude": None,
+        "gps_longitude": None,
+        "gps_datetime": None,
     }
 
     if category not in {"photos", "videos"}:
@@ -182,24 +201,46 @@ def extract_media_metadata(path, category, mtime_iso):
             or meta.get("SourceImageHeight")
         )
 
+        result["file_modify_date"] = normalize_exif_datetime(meta.get("FileModifyDate"))
+        result["file_access_date"] = normalize_exif_datetime(meta.get("FileAccessDate"))
+        result["file_inode_change_date"] = normalize_exif_datetime(meta.get("FileInodeChangeDate"))
+
+        result["modify_date"] = normalize_exif_datetime(meta.get("ModifyDate"))
+        result["create_date"] = normalize_exif_datetime(meta.get("CreateDate"))
+        result["datetime_original"] = normalize_exif_datetime(meta.get("DateTimeOriginal"))
+        result["subsec_datetime_original"] = normalize_exif_datetime(meta.get("SubSecDateTimeOriginal"))
+        result["subsec_create_date"] = normalize_exif_datetime(meta.get("SubSecCreateDate"))
+
+        result["make"] = meta.get("Make")
+        result["model"] = meta.get("Model")
+        result["software"] = meta.get("Software")
+        result["orientation"] = meta.get("Orientation")
+
+        result["gps_latitude"] = meta.get("GPSLatitude")
+        result["gps_longitude"] = meta.get("GPSLongitude")
+        result["gps_datetime"] = normalize_exif_datetime(meta.get("GPSDateTime"))
+
         if category == "photos":
             date_candidates = [
-                ("exif_datetimeoriginal", meta.get("DateTimeOriginal")),
-                ("exif_createdate", meta.get("CreateDate")),
-                ("exif_modifydate", meta.get("ModifyDate")),
+                ("exif_subsec_datetimeoriginal", result["subsec_datetime_original"]),
+                ("exif_datetimeoriginal", result["datetime_original"]),
+                ("exif_subsec_createdate", result["subsec_create_date"]),
+                ("exif_createdate", result["create_date"]),
+                ("exif_modifydate", result["modify_date"]),
+                ("file_modify_date", result["file_modify_date"]),
             ]
         else:
             date_candidates = [
-                ("media_createdate", meta.get("MediaCreateDate")),
-                ("create_date", meta.get("CreateDate")),
-                ("track_createdate", meta.get("TrackCreateDate")),
-                ("modify_date", meta.get("ModifyDate")),
+                ("media_createdate", normalize_exif_datetime(meta.get("MediaCreateDate"))),
+                ("create_date", result["create_date"]),
+                ("track_createdate", normalize_exif_datetime(meta.get("TrackCreateDate"))),
+                ("modify_date", result["modify_date"]),
+                ("file_modify_date", result["file_modify_date"]),
             ]
 
         for source, value in date_candidates:
-            normalized = normalize_exif_datetime(value)
-            if normalized:
-                result["capture_time"] = normalized
+            if value:
+                result["capture_time"] = value
                 result["capture_time_source"] = source
                 return result
 
@@ -218,6 +259,7 @@ def get_basic_file_info(path):
     sha256, short_sha256 = compute_sha256(path)
 
     mtime_iso = datetime.fromtimestamp(stat.st_mtime).isoformat(sep=" ", timespec="seconds")
+
     media_meta = extract_media_metadata(path, category, mtime_iso)
 
     return {
@@ -231,11 +273,31 @@ def get_basic_file_info(path):
         "category": category,
         "sha256": sha256,
         "short_sha256": short_sha256,
+
         "capture_time": media_meta["capture_time"],
         "capture_time_source": media_meta["capture_time_source"],
         "title": media_meta["title"],
         "image_width": media_meta["image_width"],
         "image_height": media_meta["image_height"],
+
+        "file_modify_date": media_meta["file_modify_date"],
+        "file_access_date": media_meta["file_access_date"],
+        "file_inode_change_date": media_meta["file_inode_change_date"],
+
+        "modify_date": media_meta["modify_date"],
+        "create_date": media_meta["create_date"],
+        "datetime_original": media_meta["datetime_original"],
+        "subsec_datetime_original": media_meta["subsec_datetime_original"],
+        "subsec_create_date": media_meta["subsec_create_date"],
+
+        "make": media_meta["make"],
+        "model": media_meta["model"],
+        "software": media_meta["software"],
+        "orientation": media_meta["orientation"],
+
+        "gps_latitude": media_meta["gps_latitude"],
+        "gps_longitude": media_meta["gps_longitude"],
+        "gps_datetime": media_meta["gps_datetime"],
     }
 
 
@@ -259,11 +321,32 @@ def init_db(conn):
             category TEXT NOT NULL,
             sha256 TEXT NOT NULL,
             short_sha256 TEXT NOT NULL,
+
             capture_time TEXT,
             capture_time_source TEXT,
             title TEXT,
             image_width INTEGER,
             image_height INTEGER,
+
+            file_modify_date TEXT,
+            file_access_date TEXT,
+            file_inode_change_date TEXT,
+
+            modify_date TEXT,
+            create_date TEXT,
+            datetime_original TEXT,
+            subsec_datetime_original TEXT,
+            subsec_create_date TEXT,
+
+            make TEXT,
+            model TEXT,
+            software TEXT,
+            orientation TEXT,
+
+            gps_latitude TEXT,
+            gps_longitude TEXT,
+            gps_datetime TEXT,
+
             scanned_at TEXT NOT NULL,
             is_duplicate INTEGER NOT NULL DEFAULT 0,
             duplicate_of_file_id INTEGER,
@@ -297,10 +380,19 @@ def insert_file_record(conn, info, is_duplicate=0, duplicate_of_file_id=None,
         INSERT INTO files (
             path, name, extension, size_bytes, mtime_epoch, mtime_iso,
             mime_type, category, sha256, short_sha256,
+
             capture_time, capture_time_source, title, image_width, image_height,
+
+            file_modify_date, file_access_date, file_inode_change_date,
+            modify_date, create_date, datetime_original,
+            subsec_datetime_original, subsec_create_date,
+
+            make, model, software, orientation,
+            gps_latitude, gps_longitude, gps_datetime,
+
             scanned_at, is_duplicate, duplicate_of_file_id, duplicate_of_path, duplicate_reason
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         info["path"],
         info["name"],
@@ -312,11 +404,32 @@ def insert_file_record(conn, info, is_duplicate=0, duplicate_of_file_id=None,
         info["category"],
         info["sha256"],
         info["short_sha256"],
+
         info["capture_time"],
         info["capture_time_source"],
         info["title"],
         info["image_width"],
         info["image_height"],
+
+        info["file_modify_date"],
+        info["file_access_date"],
+        info["file_inode_change_date"],
+
+        info["modify_date"],
+        info["create_date"],
+        info["datetime_original"],
+        info["subsec_datetime_original"],
+        info["subsec_create_date"],
+
+        info["make"],
+        info["model"],
+        info["software"],
+        info["orientation"],
+
+        info["gps_latitude"],
+        info["gps_longitude"],
+        info["gps_datetime"],
+
         datetime.now().isoformat(sep=" ", timespec="seconds"),
         is_duplicate,
         duplicate_of_file_id,
@@ -366,8 +479,8 @@ def main():
 
                 print(
                     f"DUPLICATE  {info['short_sha256']} "
-                    f"{str(info['capture_time']):20} "
-                    f"{str(info['capture_time_source']):22} "
+                    f"{str(info['capture_time']):26} "
+                    f"{str(info['capture_time_source']):28} "
                     f"NEW={info['path']} "
                     f"ORIG_ID={existing_hash['id']} "
                     f"ORIG_PATH={existing_hash['path']}"
@@ -376,8 +489,8 @@ def main():
                 print(
                     f"{info['category']:10} "
                     f"{info['short_sha256']} "
-                    f"{str(info['capture_time']):20} "
-                    f"{str(info['capture_time_source']):22} "
+                    f"{str(info['capture_time']):26} "
+                    f"{str(info['capture_time_source']):28} "
                     f"{info['path']}"
                 )
                 insert_file_record(conn, info)
