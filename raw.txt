@@ -6,6 +6,7 @@ import sys
 from datetime import datetime
 import hashlib
 import sqlite3
+import json
 
 
 DB_PATH = "cloud_index.db"
@@ -131,11 +132,93 @@ def compute_sha256(path, chunk_size=1024 * 1024):
     return full_hash, short_hash
 
 
+def normalize_exif_datetime(value):
+    if not value:
+        return None
+
+    value = str(value).strip()
+
+    if len(value) >= 10 and value[4] == ":" and value[7] == ":":
+        value = value[:10].replace(":", "-") + value[10:]
+
+    return value
+
+
+def extract_media_metadata(path, category, mtime_iso):
+    result = {
+        "capture_time": None,
+        "capture_time_source": None,
+        "title": None,
+        "image_width": None,
+        "image_height": None,
+    }
+
+    if category not in {"photos", "videos"}:
+        return result
+
+    try:
+        proc = subprocess.run(
+            ["exiftool", "-json", str(path)],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        data = json.loads(proc.stdout)
+        if not data:
+            raise ValueError("No EXIF data returned")
+
+        meta = data[0]
+
+        result["title"] = meta.get("Title") or meta.get("ObjectName")
+
+        result["image_width"] = (
+            meta.get("ImageWidth")
+            or meta.get("ExifImageWidth")
+            or meta.get("SourceImageWidth")
+        )
+        result["image_height"] = (
+            meta.get("ImageHeight")
+            or meta.get("ExifImageHeight")
+            or meta.get("SourceImageHeight")
+        )
+
+        if category == "photos":
+            date_candidates = [
+                ("exif_datetimeoriginal", meta.get("DateTimeOriginal")),
+                ("exif_createdate", meta.get("CreateDate")),
+                ("exif_modifydate", meta.get("ModifyDate")),
+            ]
+        else:
+            date_candidates = [
+                ("media_createdate", meta.get("MediaCreateDate")),
+                ("create_date", meta.get("CreateDate")),
+                ("track_createdate", meta.get("TrackCreateDate")),
+                ("modify_date", meta.get("ModifyDate")),
+            ]
+
+        for source, value in date_candidates:
+            normalized = normalize_exif_datetime(value)
+            if normalized:
+                result["capture_time"] = normalized
+                result["capture_time_source"] = source
+                return result
+
+    except Exception:
+        pass
+
+    result["capture_time"] = mtime_iso
+    result["capture_time_source"] = "filesystem_mtime"
+    return result
+
+
 def get_basic_file_info(path):
     stat = path.stat()
     mime_type = get_mime_type(path)
     category = classify_file(path, mime_type)
     sha256, short_sha256 = compute_sha256(path)
+
+    mtime_iso = datetime.fromtimestamp(stat.st_mtime).isoformat(sep=" ", timespec="seconds")
+    media_meta = extract_media_metadata(path, category, mtime_iso)
 
     return {
         "path": str(path),
@@ -143,11 +226,16 @@ def get_basic_file_info(path):
         "extension": path.suffix.lower(),
         "size_bytes": stat.st_size,
         "mtime_epoch": stat.st_mtime,
-        "mtime_iso": datetime.fromtimestamp(stat.st_mtime).isoformat(sep=" ", timespec="seconds"),
+        "mtime_iso": mtime_iso,
         "mime_type": mime_type,
         "category": category,
         "sha256": sha256,
         "short_sha256": short_sha256,
+        "capture_time": media_meta["capture_time"],
+        "capture_time_source": media_meta["capture_time_source"],
+        "title": media_meta["title"],
+        "image_width": media_meta["image_width"],
+        "image_height": media_meta["image_height"],
     }
 
 
@@ -171,6 +259,11 @@ def init_db(conn):
             category TEXT NOT NULL,
             sha256 TEXT NOT NULL,
             short_sha256 TEXT NOT NULL,
+            capture_time TEXT,
+            capture_time_source TEXT,
+            title TEXT,
+            image_width INTEGER,
+            image_height INTEGER,
             scanned_at TEXT NOT NULL,
             is_duplicate INTEGER NOT NULL DEFAULT 0,
             duplicate_of_file_id INTEGER,
@@ -190,13 +283,12 @@ def find_existing_by_path(conn, path):
 
 
 def find_original_by_sha256(conn, sha256):
-    row = conn.execute("""
+    return conn.execute("""
         SELECT * FROM files
         WHERE sha256 = ?
         ORDER BY is_duplicate ASC, id ASC
         LIMIT 1
     """, (sha256,)).fetchone()
-    return row
 
 
 def insert_file_record(conn, info, is_duplicate=0, duplicate_of_file_id=None,
@@ -204,10 +296,11 @@ def insert_file_record(conn, info, is_duplicate=0, duplicate_of_file_id=None,
     conn.execute("""
         INSERT INTO files (
             path, name, extension, size_bytes, mtime_epoch, mtime_iso,
-            mime_type, category, sha256, short_sha256, scanned_at,
-            is_duplicate, duplicate_of_file_id, duplicate_of_path, duplicate_reason
+            mime_type, category, sha256, short_sha256,
+            capture_time, capture_time_source, title, image_width, image_height,
+            scanned_at, is_duplicate, duplicate_of_file_id, duplicate_of_path, duplicate_reason
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         info["path"],
         info["name"],
@@ -219,6 +312,11 @@ def insert_file_record(conn, info, is_duplicate=0, duplicate_of_file_id=None,
         info["category"],
         info["sha256"],
         info["short_sha256"],
+        info["capture_time"],
+        info["capture_time_source"],
+        info["title"],
+        info["image_width"],
+        info["image_height"],
         datetime.now().isoformat(sep=" ", timespec="seconds"),
         is_duplicate,
         duplicate_of_file_id,
@@ -268,21 +366,21 @@ def main():
 
                 print(
                     f"DUPLICATE  {info['short_sha256']} "
+                    f"{str(info['capture_time']):20} "
+                    f"{str(info['capture_time_source']):22} "
                     f"NEW={info['path']} "
                     f"ORIG_ID={existing_hash['id']} "
                     f"ORIG_PATH={existing_hash['path']}"
                 )
             else:
-                insert_file_record(conn, info)
-
                 print(
                     f"{info['category']:10} "
-                    f"{info['mime_type']:30} "
-                    f"{info['size_bytes']:10} "
                     f"{info['short_sha256']} "
-                    f"{info['mtime_iso']} "
+                    f"{str(info['capture_time']):20} "
+                    f"{str(info['capture_time_source']):22} "
                     f"{info['path']}"
                 )
+                insert_file_record(conn, info)
 
         except Exception as e:
             print(f"ERROR reading {f}: {e}")
