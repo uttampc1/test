@@ -1,170 +1,42 @@
-```
+def scan_input(input_path):
+    """
+    Return a sorted list of files.
+    - If input_path is a file, return [file]
+    - If input_path is a directory, recursively return all files inside it
+    - Ignore non-file entries
+    """
+    p = Path(input_path)
 
-#!/usr/bin/env bash
-set -euo pipefail
+    if not p.exists():
+        raise FileNotFoundError(f"Input path does not exist: {input_path}")
 
-if [[ $# -ne 1 ]]; then
-    echo "Usage: $0 <username>"
-    exit 1
-fi
+    if p.is_file():
+        return [p.resolve()]
 
-USER_NAME="$1"
+    if p.is_dir():
+        files = [x.resolve() for x in p.rglob("*") if x.is_file()]
+        return sorted(files)
 
-INBOX_BASE="/srv/cloud/inbox"
-BACKUP_BASE="/srv/cloud/backups"
-
-USER_INBOX="$INBOX_BASE/$USER_NAME"
-USER_BACKUP="$BACKUP_BASE/$USER_NAME"
-
-GROUPS="cloudusers,grp_inbox,grp_stream,grp_curated,grp_library"
-
-# Create user if missing
-if id "$USER_NAME" >/dev/null 2>&1; then
-    echo "User '$USER_NAME' already exists"
-else
-    sudo useradd -m -s /bin/bash "$USER_NAME"
-    echo "Created user '$USER_NAME'"
-    echo "Set password for '$USER_NAME':"
-    sudo passwd "$USER_NAME"
-fi
-
-# Add to groups
-sudo usermod -aG "$GROUPS" "$USER_NAME"
-echo "Added '$USER_NAME' to groups: $GROUPS"
-
-# Create personal directories
-sudo mkdir -p "$USER_INBOX"
-sudo mkdir -p "$USER_BACKUP"
-
-# Inbox: owned by user, group = grp_inbox, private
-sudo chown "$USER_NAME":grp_inbox "$USER_INBOX"
-sudo chmod 700 "$USER_INBOX"
-
-# Backup: owned by user, group = grp_backups, private
-sudo chown "$USER_NAME":grp_backups "$USER_BACKUP"
-sudo chmod 700 "$USER_BACKUP"
-
-echo "Created:"
-echo "  $USER_INBOX"
-echo "  $USER_BACKUP"
-
-echo "Done."
-echo
-echo "Verify with:"
-echo "  id $USER_NAME"
-echo "  ls -ld $USER_INBOX"
-echo "  ls -ld $USER_BACKUP"
+    return []
 
 
+def main():
+    if len(sys.argv) != 2:
+        print(f"Usage: {sys.argv[0]} <input-file-or-directory>")
+        sys.exit(1)
+
+    input_path = sys.argv[1]
+
+    try:
+        files = scan_input(input_path)
+    except Exception as e:
+        print(f"ERROR: {e}")
+        sys.exit(1)
+
+    print(f"Found {len(files)} file(s):")
+    for f in files:
+        print(f)
 
 
-
-
-sudo mkdir -p /srv/cloud
-sudo mount /dev/sdb1 /srv/cloud
-df -h /srv/cloud
-
-sudo mkdir -p /srv/cloud/library/{photos,videos,music,documents/{pdf,ppt,docs},misc}
-sudo mkdir -p /srv/cloud/inbox/admin
-sudo mkdir -p /srv/cloud/stream/{photoframe,videos}
-sudo mkdir -p /srv/cloud/curated/{photos,videos,documents}
-sudo mkdir -p /srv/cloud/backups/admin
-sudo mkdir -p /srv/cloud/git
-sudo mkdir -p /srv/cloud/immich
-
-tree -d -L 3 /srv/cloud
-sudo blkid /dev/sdb1
-sudo umount /srv/cloud
-sudo mount -a
-df -h /srv/cloud
-add entry using above UUID to /etc/fstab file for automount
-
-
-
-
-# Add groups
-sudo groupadd cloudadmin      # full access to everything
-sudo groupadd cloudusers      # baseline group for all regular users
-
-# Per-folder access groups (for fine-grained control)
-sudo groupadd grp_library
-sudo groupadd grp_stream
-sudo groupadd grp_curated
-sudo groupadd grp_inbox
-sudo groupadd grp_backups
-sudo groupadd grp_git
-
-# Root owns everything at top; groups get specific folders
-sudo chown root:cloudadmin /srv/cloud
-
-sudo chgrp -R grp_library  /srv/cloud/library
-sudo chgrp -R grp_stream   /srv/cloud/stream
-sudo chgrp -R grp_curated  /srv/cloud/curated
-sudo chgrp -R grp_inbox    /srv/cloud/inbox
-sudo chgrp -R grp_backups  /srv/cloud/backups
-sudo chgrp -R grp_git      /srv/cloud/git
-sudo chgrp -R cloudadmin   /srv/cloud/immich
-
-# Permissions: Top level: root rwx, cloudadmin group rx, others rx
-sudo chmod 2755 /srv/cloud
-
-# Shared folders: group can read/write, setgid so new files inherit group
-sudo chmod -R 2775 /srv/cloud/library
-sudo chmod -R 2775 /srv/cloud/stream
-sudo chmod -R 2775 /srv/cloud/curated
-sudo chmod -R 2775 /srv/cloud/inbox
-
-# Restricted folders: group access only, no "others"
-sudo chmod -R 2770 /srv/cloud/backups
-sudo chmod -R 2770 /srv/cloud/git
-sudo chmod -R 2770 /srv/cloud/immich
-
-# Root owns everything at top; groups get specific folders
-sudo chown root:cloudadmin /srv/cloud
-sudo chgrp -R grp_library  /srv/cloud/library
-sudo chgrp -R grp_stream   /srv/cloud/stream
-sudo chgrp -R grp_curated  /srv/cloud/curated
-sudo chgrp -R grp_inbox    /srv/cloud/inbox
-sudo chgrp -R grp_backups  /srv/cloud/backups
-sudo chgrp -R grp_git      /srv/cloud/git
-sudo chgrp -R cloudadmin   /srv/cloud/immich
-
-
-# Top level: root rwx, cloudadmin group rx, others rx
-sudo chmod 2755 /srv/cloud
-
-# Shared folders: group can read/write, setgid so new files inherit group
-sudo chmod -R 2775 /srv/cloud/library
-sudo chmod -R 2775 /srv/cloud/stream
-sudo chmod -R 2775 /srv/cloud/curated
-sudo chmod -R 2775 /srv/cloud/inbox
-
-# Restricted folders: group access only, no "others"
-sudo chmod -R 2770 /srv/cloud/backups
-sudo chmod -R 2770 /srv/cloud/git
-sudo chmod -R 2770 /srv/cloud/immich
-
-
-Permission meaning:
-
-Mode	Meaning
-2775	setgid + owner rwx, group rwx, others r-x (shared, world-readable)
-2770	setgid + owner rwx, group rwx, others nothing (restricted)
-2 (setgid)	New files inherit the folder's group — critical for consistency
-
-ls -la /srv/cloud
-
-Expected (group column matters):
-
-drwxr-sr-x  root  cloudadmin  immich (wait—check below)
-drwxrwsr-x  root  grp_library library
-drwxrwsr-x  root  grp_stream  stream
-drwxrwsr-x  root  grp_curated curated
-drwxrwsr-x  root  grp_inbox   inbox
-drwxrws---  root  grp_backups backups
-drwxrws---  root  grp_git     git
-
-
-
-
-```
+if __name__ == "__main__":
+    main()
