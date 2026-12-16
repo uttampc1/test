@@ -1,4 +1,118 @@
 #!/usr/bin/env python3
+from datetime import datetime
+
+def parse_exif_dt(dt_str):
+    if not dt_str:
+        return None
+
+    for fmt in (
+        "%Y:%m:%d %H:%M:%S.%f%z",
+        "%Y:%m:%d %H:%M:%S%z",
+        "%Y:%m:%d %H:%M:%S.%f",
+        "%Y:%m:%d %H:%M:%S",
+    ):
+        try:
+            return datetime.strptime(dt_str, fmt)
+        except ValueError:
+            pass
+
+    return None
+
+
+def compare_datetime_field(new_val, old_val):
+    new_dt = parse_exif_dt(new_val)
+    old_dt = parse_exif_dt(old_val)
+
+    if new_dt and not old_dt:
+        return 1
+    if old_dt and not new_dt:
+        return -1
+    if new_dt and old_dt:
+        if new_dt < old_dt:
+            return 1
+        if new_dt > old_dt:
+            return -1
+
+    return 0
+
+
+def compare_presence(new_val, old_val):
+    new_has = new_val not in (None, "")
+    old_has = old_val not in (None, "")
+    if new_has and not old_has:
+        return 1
+    if old_has and not new_has:
+        return -1
+    return 0
+
+
+def compare_dimensions(new_info, old_row):
+    new_w = new_info.get("image_width")
+    new_h = new_info.get("image_height")
+    old_w = old_row["image_width"]
+    old_h = old_row["image_height"]
+
+    new_has = new_w is not None and new_h is not None
+    old_has = old_w is not None and old_h is not None
+
+    if new_has and not old_has:
+        return 1
+    if old_has and not new_has:
+        return -1
+    return 0
+
+
+def compare_gps_presence(new_info, old_row):
+    new_has = (
+        new_info.get("gps_latitude_num") is not None and
+        new_info.get("gps_longitude_num") is not None
+    )
+    old_has = (
+        old_row["gps_latitude_num"] is not None and
+        old_row["gps_longitude_num"] is not None
+    )
+
+    if new_has and not old_has:
+        return 1
+    if old_has and not new_has:
+        return -1
+    return 0
+
+
+def is_new_file_better_canonical(new_info, old_row):
+    checks = [
+        lambda: compare_datetime_field(new_info.get("subsec_datetime_original"), old_row["subsec_datetime_original"]),
+        lambda: compare_datetime_field(new_info.get("datetime_original"), old_row["datetime_original"]),
+        lambda: compare_datetime_field(new_info.get("subsec_create_date"), old_row["subsec_create_date"]),
+        lambda: compare_datetime_field(new_info.get("create_date"), old_row["create_date"]),
+        lambda: compare_datetime_field(new_info.get("gps_datetime"), old_row["gps_datetime"]),
+        lambda: compare_gps_presence(new_info, old_row),
+        lambda: compare_presence(new_info.get("make"), old_row["make"]),
+        lambda: compare_presence(new_info.get("model"), old_row["model"]),
+        lambda: compare_dimensions(new_info, old_row),
+        lambda: compare_datetime_field(new_info.get("modify_date"), old_row["modify_date"]),
+        lambda: compare_datetime_field(new_info.get("file_modify_date"), old_row["file_modify_date"]),
+    ]
+
+    for check in checks:
+        result = check()
+        if result > 0:
+            return True
+        if result < 0:
+            return False
+
+    new_mtime = new_info.get("mtime_epoch")
+    old_mtime = old_row["mtime_epoch"]
+
+    if new_mtime is not None and old_mtime is not None:
+        if new_mtime < old_mtime:
+            return True
+        if new_mtime > old_mtime:
+            return False
+
+    return False
+
+---
 
 from pathlib import Path
 import subprocess
