@@ -1,3 +1,170 @@
+Here’s a single SQL review script you can save as `review_test_db.sql`.
+
+```sql
+.headers on
+.mode column
+
+.print ''
+.print '============================================================'
+.print 'DB REVIEW: SUMMARY COUNTS'
+.print '============================================================'
+
+select
+  count(*) as total_rows,
+  sum(case when is_canonical = 1 then 1 else 0 end) as canonical_rows,
+  sum(case when is_duplicate = 1 then 1 else 0 end) as duplicate_rows
+from files;
+
+.print ''
+.print '============================================================'
+.print 'DB REVIEW: DUPLICATE GROUP COUNT'
+.print '============================================================'
+
+select count(*) as duplicate_groups
+from (
+  select sha256
+  from files
+  group by sha256
+  having count(*) > 1
+);
+
+.print ''
+.print '============================================================'
+.print 'CHECK: EACH SHA256 HAS EXACTLY ONE CANONICAL'
+.print 'Expect: no rows'
+.print '============================================================'
+
+select
+  sha256,
+  count(*) as total_rows,
+  sum(case when is_canonical = 1 then 1 else 0 end) as canonical_count
+from files
+group by sha256
+having canonical_count != 1;
+
+.print ''
+.print '============================================================'
+.print 'CHECK: DUPLICATES SHOULD NOT HAVE library_filename'
+.print 'Expect: no rows'
+.print '============================================================'
+
+select
+  id,
+  source_path,
+  library_filename
+from files
+where is_duplicate = 1
+  and library_filename is not null;
+
+.print ''
+.print '============================================================'
+.print 'CHECK: CANONICALS SHOULD HAVE library_filename'
+.print 'Expect: no rows'
+.print '============================================================'
+
+select
+  id,
+  source_path
+from files
+where is_canonical = 1
+  and (library_filename is null or library_filename = '');
+
+.print ''
+.print '============================================================'
+.print 'CHECK: DUPLICATE LINKS MUST POINT TO REAL ROWS'
+.print 'Expect: no rows'
+.print '============================================================'
+
+select
+  f.id,
+  f.source_path,
+  f.duplicate_of_file_id
+from files f
+left join files c on c.id = f.duplicate_of_file_id
+where f.is_duplicate = 1
+  and c.id is null;
+
+.print ''
+.print '============================================================'
+.print 'CHECK: duplicate_of_path MUST MATCH canonical source_path'
+.print 'Expect: no rows'
+.print '============================================================'
+
+select
+  f.id,
+  f.source_path,
+  f.duplicate_of_path,
+  c.source_path as canonical_source_path
+from files f
+join files c on c.id = f.duplicate_of_file_id
+where f.is_duplicate = 1
+  and ifnull(f.duplicate_of_path, '') != ifnull(c.source_path, '');
+
+.print ''
+.print '============================================================'
+.print 'CHECK: duplicate_of_library_filename MUST MATCH canonical'
+.print 'Expect: no rows'
+.print '============================================================'
+
+select
+  f.id,
+  f.source_path,
+  f.duplicate_of_library_filename,
+  c.library_filename as canonical_library_filename
+from files f
+join files c on c.id = f.duplicate_of_file_id
+where f.is_duplicate = 1
+  and ifnull(f.duplicate_of_library_filename, '') != ifnull(c.library_filename, '');
+
+.print ''
+.print '============================================================'
+.print 'DUPLICATE GROUPS OVERVIEW'
+.print '============================================================'
+
+select
+  sha256,
+  count(*) as total_rows,
+  sum(case when is_duplicate = 1 then 1 else 0 end) as duplicate_count,
+  sum(case when is_canonical = 1 then 1 else 0 end) as canonical_count,
+  min(canonical_score) as min_score,
+  max(canonical_score) as max_score
+from files
+group by sha256
+having count(*) > 1
+order by total_rows desc, sha256;
+
+.print ''
+.print '============================================================'
+.print 'FULL ROW REVIEW'
+.print '============================================================'
+
+select
+  id,
+  sha256,
+  is_canonical,
+  is_duplicate,
+  duplicate_of_file_id,
+  canonical_score,
+  library_filename,
+  duplicate_of_library_filename,
+  source_path
+from files
+order by sha256, is_canonical desc, id;
+```
+
+Run it like this:
+
+```bash
+sqlite3 test.db < review_test_db.sql
+```
+
+If output is too large because of the final “FULL ROW REVIEW”, make a second shorter script without that last query.
+
+====================
+
+
+
+
 
 file_indexer.py
 #!/usr/bin/env python3
