@@ -2,6 +2,133 @@
 
 import os
 import sys
+import json
+import time
+from datetime import datetime
+
+
+def now_iso():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def load_status(status_path):
+    if os.path.exists(status_path):
+        with open(status_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return None
+
+
+def save_status(status_path, status):
+    temp_path = status_path + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as f:
+        json.dump(status, f, indent=2, ensure_ascii=False)
+    os.replace(temp_path, status_path)
+
+
+def process_entry(path, line_number):
+    # Placeholder for now.
+    # Later this is where we call your main processing function.
+    return True
+
+
+def run_manifest(manifest_path, status_path):
+    manifest_path = os.path.abspath(manifest_path)
+    status_path = os.path.abspath(status_path)
+
+    if not os.path.isfile(manifest_path):
+        raise FileNotFoundError(f"Manifest not found: {manifest_path}")
+
+    status = load_status(status_path)
+
+    start_line = 1
+    processed_count = 0
+    started_at = now_iso()
+
+    if status:
+        old_manifest = status.get("manifest_path")
+        if old_manifest and os.path.abspath(old_manifest) != manifest_path:
+            raise ValueError("Status file belongs to a different manifest")
+
+        last_completed_line = status.get("last_completed_line", 0)
+        start_line = last_completed_line + 1
+        processed_count = status.get("processed_count", 0)
+        started_at = status.get("started_at", started_at)
+
+        print(f"Resuming from line {start_line}")
+    else:
+        status = {
+            "manifest_path": manifest_path,
+            "started_at": started_at,
+            "updated_at": started_at,
+            "current_line": 0,
+            "current_source_path": None,
+            "last_completed_line": 0,
+            "last_completed_source_path": None,
+            "processed_count": 0,
+            "state": "running"
+        }
+        save_status(status_path, status)
+        print("Starting fresh")
+
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        for line_number, line in enumerate(f, start=1):
+            if line_number < start_line:
+                continue
+
+            source_path = line.rstrip("\n")
+
+            status["current_line"] = line_number
+            status["current_source_path"] = source_path
+            status["updated_at"] = now_iso()
+            status["state"] = "running"
+            save_status(status_path, status)
+
+            ok = process_entry(source_path, line_number)
+
+            if ok:
+                processed_count += 1
+                status["last_completed_line"] = line_number
+                status["last_completed_source_path"] = source_path
+                status["processed_count"] = processed_count
+                status["updated_at"] = now_iso()
+                save_status(status_path, status)
+
+            if line_number % 1000 == 0:
+                print(f"Processed line {line_number}: {source_path}")
+
+    status["state"] = "completed"
+    status["updated_at"] = now_iso()
+    save_status(status_path, status)
+
+    print("Manifest processing complete")
+
+
+def main():
+    if len(sys.argv) != 3:
+        print(f"Usage: {sys.argv[0]} <manifest.txt> <status.json>")
+        sys.exit(1)
+
+    manifest_path = sys.argv[1]
+    status_path = sys.argv[2]
+
+    try:
+        run_manifest(manifest_path, status_path)
+    except KeyboardInterrupt:
+        print("\nInterrupted")
+        sys.exit(130)
+    except Exception as e:
+        print(f"ERROR: {e}")
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
+
+===
+#!/usr/bin/env python3
+
+import os
+import sys
 import time
 
 def generate_manifest(root_dir, manifest_path):
