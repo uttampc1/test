@@ -1,4 +1,4 @@
-app.py
+
 from flask import Flask, render_template, abort
 import sqlite3
 from pathlib import Path
@@ -41,11 +41,23 @@ def dashboard():
         WHERE EXISTS (
             SELECT 1
             FROM files d
-            WHERE d.duplicate_of_file_id = f.file_id
+            WHERE d.duplicate_of_file_id = f.id
         )
     """).fetchone()["c"]
 
-    # Placeholder until review table exists
+    duplicate_files = conn.execute("""
+        SELECT COUNT(*) AS c
+        FROM files
+        WHERE is_duplicate = 1
+    """).fetchone()["c"]
+
+    canonical_files = conn.execute("""
+        SELECT COUNT(*) AS c
+        FROM files
+        WHERE is_canonical = 1
+    """).fetchone()["c"]
+
+    # Placeholder until review tables exist
     new_groups = duplicate_groups
     viewed_groups = 0
     reviewed_groups = 0
@@ -57,6 +69,8 @@ def dashboard():
         "dashboard.html",
         total_files=total_files,
         duplicate_groups=duplicate_groups,
+        duplicate_files=duplicate_files,
+        canonical_files=canonical_files,
         new_groups=new_groups,
         viewed_groups=viewed_groups,
         reviewed_groups=reviewed_groups,
@@ -70,22 +84,30 @@ def duplicates():
 
     groups = conn.execute("""
         SELECT
-            f.file_id AS canonical_file_id,
-            f.path AS canonical_path,
-            COALESCE(f.filename, '') AS canonical_filename,
+            f.id AS canonical_file_id,
+            f.source_path AS canonical_path,
             COALESCE(f.media_type, 'unknown') AS media_type,
+            COALESCE(f.extension, '') AS extension,
             COALESCE(f.canonical_score, 0) AS canonical_score,
-            COUNT(d.file_id) AS duplicate_count
+            COALESCE(f.capture_time, '') AS capture_time,
+            COALESCE(f.file_size, 0) AS file_size,
+            COALESCE(f.image_width, 0) AS image_width,
+            COALESCE(f.image_height, 0) AS image_height,
+            COUNT(d.id) AS duplicate_count
         FROM files f
         JOIN files d
-            ON d.duplicate_of_file_id = f.file_id
+            ON d.duplicate_of_file_id = f.id
         GROUP BY
-            f.file_id,
-            f.path,
-            f.filename,
+            f.id,
+            f.source_path,
             f.media_type,
-            f.canonical_score
-        ORDER BY duplicate_count DESC, f.file_id DESC
+            f.extension,
+            f.canonical_score,
+            f.capture_time,
+            f.file_size,
+            f.image_width,
+            f.image_height
+        ORDER BY duplicate_count DESC, f.id DESC
     """).fetchall()
 
     conn.close()
@@ -99,15 +121,42 @@ def duplicate_detail(canonical_file_id):
 
     canonical = conn.execute("""
         SELECT
-            file_id,
-            path,
-            COALESCE(filename, '') AS filename,
-            COALESCE(media_type, 'unknown') AS media_type,
-            COALESCE(canonical_score, 0) AS canonical_score,
-            size_bytes,
-            sha256
+            id,
+            source_path,
+            sha256,
+            short_sha256,
+            file_size,
+            mtime_epoch,
+            ctime_epoch,
+            media_type,
+            extension,
+            is_empty_file,
+            is_canonical,
+            is_duplicate,
+            duplicate_of_file_id,
+            duplicate_of_path,
+            duplicate_of_library_filename,
+            canonical_score,
+            library_filename,
+            library_realpath,
+            capture_time,
+            capture_time_source,
+            datetime_original,
+            subsec_datetime_original,
+            create_date,
+            subsec_create_date,
+            gps_datetime,
+            modify_date,
+            file_modify_date,
+            make,
+            model,
+            lens_model,
+            image_width,
+            image_height,
+            gps_latitude,
+            gps_longitude
         FROM files
-        WHERE file_id = ?
+        WHERE id = ?
     """, (canonical_file_id,)).fetchone()
 
     if canonical is None:
@@ -116,16 +165,43 @@ def duplicate_detail(canonical_file_id):
 
     duplicates = conn.execute("""
         SELECT
-            file_id,
-            path,
-            COALESCE(filename, '') AS filename,
-            COALESCE(media_type, 'unknown') AS media_type,
-            COALESCE(canonical_score, 0) AS canonical_score,
-            size_bytes,
-            sha256
+            id,
+            source_path,
+            sha256,
+            short_sha256,
+            file_size,
+            mtime_epoch,
+            ctime_epoch,
+            media_type,
+            extension,
+            is_empty_file,
+            is_canonical,
+            is_duplicate,
+            duplicate_of_file_id,
+            duplicate_of_path,
+            duplicate_of_library_filename,
+            canonical_score,
+            library_filename,
+            library_realpath,
+            capture_time,
+            capture_time_source,
+            datetime_original,
+            subsec_datetime_original,
+            create_date,
+            subsec_create_date,
+            gps_datetime,
+            modify_date,
+            file_modify_date,
+            make,
+            model,
+            lens_model,
+            image_width,
+            image_height,
+            gps_latitude,
+            gps_longitude
         FROM files
         WHERE duplicate_of_file_id = ?
-        ORDER BY canonical_score DESC, file_id DESC
+        ORDER BY canonical_score DESC, id DESC
     """, (canonical_file_id,)).fetchall()
 
     conn.close()
@@ -138,7 +214,9 @@ def duplicate_detail(canonical_file_id):
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True, host="127.0.0.1", port=8080)
+===========
+
 templates/base.html
 <!doctype html>
 <html lang="en">
@@ -164,6 +242,7 @@ templates/base.html
   </main>
 </body>
 </html>
+============
 templates/dashboard.html
 {% extends "base.html" %}
 
@@ -179,6 +258,14 @@ templates/dashboard.html
     <div class="stat-card">
       <div class="stat-label">Duplicate groups</div>
       <div class="stat-value">{{ duplicate_groups }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Canonical files</div>
+      <div class="stat-value">{{ canonical_files }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Duplicate files</div>
+      <div class="stat-value">{{ duplicate_files }}</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">New groups</div>
@@ -203,6 +290,7 @@ templates/dashboard.html
   </div>
 </section>
 {% endblock %}
+=======
 templates/duplicates.html
 {% extends "base.html" %}
 
@@ -228,11 +316,20 @@ templates/duplicates.html
 
             <div class="group-meta">
               <div class="group-title">
-                {{ g.canonical_filename or (g.canonical_path|basename) }}
+                {{ g.canonical_path|basename }}
               </div>
               <div class="group-sub">
-                {{ g.media_type }} · score {{ g.canonical_score }}
+                {{ g.media_type }}{% if g.extension %} · .{{ g.extension }}{% endif %} · score {{ g.canonical_score }}
               </div>
+              <div class="group-sub">
+                {% if g.image_width and g.image_height %}
+                  {{ g.image_width }}×{{ g.image_height }} ·
+                {% endif %}
+                {{ g.file_size }} bytes
+              </div>
+              {% if g.capture_time %}
+                <div class="group-sub">{{ g.capture_time }}</div>
+              {% endif %}
               <div class="group-path">
                 {{ g.canonical_path }}
               </div>
@@ -247,6 +344,7 @@ templates/duplicates.html
   {% endif %}
 </section>
 {% endblock %}
+=======
 templates/duplicate_detail.html
 {% extends "base.html" %}
 
@@ -255,7 +353,7 @@ templates/duplicate_detail.html
   <p><a href="{{ url_for('duplicates') }}">← Back to duplicate groups</a></p>
 
   <div class="detail-header">
-    <h2>Group {{ canonical.file_id }}</h2>
+    <h2>Group {{ canonical.id }}</h2>
     <span class="status-badge status-new">new</span>
   </div>
 
@@ -263,15 +361,37 @@ templates/duplicate_detail.html
   <article class="file-card canonical-card">
     <div class="thumb large placeholder">{{ canonical.media_type }}</div>
     <div class="file-meta">
-      <div><strong>{{ canonical.filename or (canonical.path|basename) }}</strong></div>
-      <div>Path: {{ canonical.path }}</div>
+      <div><strong>{{ canonical.source_path|basename }}</strong></div>
+      <div>Path: {{ canonical.source_path }}</div>
       <div>Media type: {{ canonical.media_type }}</div>
+      <div>Extension: {{ canonical.extension }}</div>
       <div>Score: {{ canonical.canonical_score }}</div>
-      <div>Size: {{ canonical.size_bytes }}</div>
+      <div>Size: {{ canonical.file_size }}</div>
+      {% if canonical.image_width and canonical.image_height %}
+        <div>Dimensions: {{ canonical.image_width }}×{{ canonical.image_height }}</div>
+      {% endif %}
+      {% if canonical.capture_time %}
+        <div>Capture time: {{ canonical.capture_time }}</div>
+      {% endif %}
       <details>
         <summary>More details</summary>
+        <div>ID: {{ canonical.id }}</div>
         <div>SHA256: {{ canonical.sha256 }}</div>
-        <div>File ID: {{ canonical.file_id }}</div>
+        <div>Short SHA256: {{ canonical.short_sha256 }}</div>
+        <div>mtime_epoch: {{ canonical.mtime_epoch }}</div>
+        <div>ctime_epoch: {{ canonical.ctime_epoch }}</div>
+        <div>datetime_original: {{ canonical.datetime_original }}</div>
+        <div>create_date: {{ canonical.create_date }}</div>
+        <div>gps_datetime: {{ canonical.gps_datetime }}</div>
+        <div>modify_date: {{ canonical.modify_date }}</div>
+        <div>file_modify_date: {{ canonical.file_modify_date }}</div>
+        <div>make: {{ canonical.make }}</div>
+        <div>model: {{ canonical.model }}</div>
+        <div>lens_model: {{ canonical.lens_model }}</div>
+        <div>gps_latitude: {{ canonical.gps_latitude }}</div>
+        <div>gps_longitude: {{ canonical.gps_longitude }}</div>
+        <div>library_filename: {{ canonical.library_filename }}</div>
+        <div>library_realpath: {{ canonical.library_realpath }}</div>
       </details>
     </div>
   </article>
@@ -294,15 +414,40 @@ templates/duplicate_detail.html
         <article class="file-card">
           <div class="thumb placeholder">{{ f.media_type }}</div>
           <div class="file-meta">
-            <div><strong>{{ f.filename or (f.path|basename) }}</strong></div>
-            <div>Path: {{ f.path }}</div>
+            <div><strong>{{ f.source_path|basename }}</strong></div>
+            <div>Path: {{ f.source_path }}</div>
             <div>Media type: {{ f.media_type }}</div>
+            <div>Extension: {{ f.extension }}</div>
             <div>Score: {{ f.canonical_score }}</div>
-            <div>Size: {{ f.size_bytes }}</div>
+            <div>Size: {{ f.file_size }}</div>
+            {% if f.image_width and f.image_height %}
+              <div>Dimensions: {{ f.image_width }}×{{ f.image_height }}</div>
+            {% endif %}
+            {% if f.capture_time %}
+              <div>Capture time: {{ f.capture_time }}</div>
+            {% endif %}
             <details>
               <summary>More details</summary>
+              <div>ID: {{ f.id }}</div>
               <div>SHA256: {{ f.sha256 }}</div>
-              <div>File ID: {{ f.file_id }}</div>
+              <div>Short SHA256: {{ f.short_sha256 }}</div>
+              <div>mtime_epoch: {{ f.mtime_epoch }}</div>
+              <div>ctime_epoch: {{ f.ctime_epoch }}</div>
+              <div>duplicate_of_file_id: {{ f.duplicate_of_file_id }}</div>
+              <div>duplicate_of_path: {{ f.duplicate_of_path }}</div>
+              <div>duplicate_of_library_filename: {{ f.duplicate_of_library_filename }}</div>
+              <div>datetime_original: {{ f.datetime_original }}</div>
+              <div>create_date: {{ f.create_date }}</div>
+              <div>gps_datetime: {{ f.gps_datetime }}</div>
+              <div>modify_date: {{ f.modify_date }}</div>
+              <div>file_modify_date: {{ f.file_modify_date }}</div>
+              <div>make: {{ f.make }}</div>
+              <div>model: {{ f.model }}</div>
+              <div>lens_model: {{ f.lens_model }}</div>
+              <div>gps_latitude: {{ f.gps_latitude }}</div>
+              <div>gps_longitude: {{ f.gps_longitude }}</div>
+              <div>library_filename: {{ f.library_filename }}</div>
+              <div>library_realpath: {{ f.library_realpath }}</div>
             </details>
           </div>
         </article>
@@ -311,7 +456,8 @@ templates/duplicate_detail.html
   {% endif %}
 </section>
 {% endblock %}
-static/style.css
+
+=======
 :root {
   --bg: #f6f7fb;
   --card: #ffffff;
