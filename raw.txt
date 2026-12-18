@@ -1,835 +1,557 @@
-#!/usr/bin/env python3
-
-import os
-import sys
-import json
-import time
-from datetime import datetime
-
-
-def now_iso():
-    return datetime.now().isoformat(timespec="seconds")
-
-
-def load_status(status_path):
-    if os.path.exists(status_path):
-        with open(status_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return None
-
-
-def save_status(status_path, status):
-    temp_path = status_path + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(status, f, indent=2, ensure_ascii=False)
-    os.replace(temp_path, status_path)
-
-
-def process_entry(path, line_number):
-    # Placeholder for now.
-    # Later this is where we call your main processing function.
-    return True
-
-
-def run_manifest(manifest_path, status_path):
-    manifest_path = os.path.abspath(manifest_path)
-    status_path = os.path.abspath(status_path)
-
-    if not os.path.isfile(manifest_path):
-        raise FileNotFoundError(f"Manifest not found: {manifest_path}")
-
-    status = load_status(status_path)
-
-    start_line = 1
-    processed_count = 0
-    started_at = now_iso()
-
-    if status:
-        old_manifest = status.get("manifest_path")
-        if old_manifest and os.path.abspath(old_manifest) != manifest_path:
-            raise ValueError("Status file belongs to a different manifest")
-
-        last_completed_line = status.get("last_completed_line", 0)
-        start_line = last_completed_line + 1
-        processed_count = status.get("processed_count", 0)
-        started_at = status.get("started_at", started_at)
-
-        print(f"Resuming from line {start_line}")
-    else:
-        status = {
-            "manifest_path": manifest_path,
-            "started_at": started_at,
-            "updated_at": started_at,
-            "current_line": 0,
-            "current_source_path": None,
-            "last_completed_line": 0,
-            "last_completed_source_path": None,
-            "processed_count": 0,
-            "state": "running"
-        }
-        save_status(status_path, status)
-        print("Starting fresh")
-
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        for line_number, line in enumerate(f, start=1):
-            if line_number < start_line:
-                continue
-
-            source_path = line.rstrip("\n")
-
-            status["current_line"] = line_number
-            status["current_source_path"] = source_path
-            status["updated_at"] = now_iso()
-            status["state"] = "running"
-            save_status(status_path, status)
-
-            ok = process_entry(source_path, line_number)
-
-            if ok:
-                processed_count += 1
-                status["last_completed_line"] = line_number
-                status["last_completed_source_path"] = source_path
-                status["processed_count"] = processed_count
-                status["updated_at"] = now_iso()
-                save_status(status_path, status)
-
-            if line_number % 1000 == 0:
-                print(f"Processed line {line_number}: {source_path}")
-
-    status["state"] = "completed"
-    status["updated_at"] = now_iso()
-    save_status(status_path, status)
-
-    print("Manifest processing complete")
-
-
-def main():
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <manifest.txt> <status.json>")
-        sys.exit(1)
-
-    manifest_path = sys.argv[1]
-    status_path = sys.argv[2]
-
-    try:
-        run_manifest(manifest_path, status_path)
-    except KeyboardInterrupt:
-        print("\nInterrupted")
-        sys.exit(130)
-    except Exception as e:
-        print(f"ERROR: {e}")
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    main()
-
-===
-#!/usr/bin/env python3
-
-import os
-import sys
-import time
-
-def generate_manifest(root_dir, manifest_path):
-    root_dir = os.path.abspath(root_dir)
-    manifest_path = os.path.abspath(manifest_path)
-    temp_path = manifest_path + ".tmp"
-
-    if not os.path.isdir(root_dir):
-        raise ValueError(f"Not a directory: {root_dir}")
-
-    if os.path.exists(manifest_path):
-        raise FileExistsError(f"Manifest already exists: {manifest_path}")
-
-    count = 0
-    start = time.time()
-
-    with open(temp_path, "w", encoding="utf-8") as out:
-        for current_root, dirnames, filenames in os.walk(root_dir):
-            dirnames.sort()
-            filenames.sort()
-
-            for name in filenames:
-                full_path = os.path.abspath(os.path.join(current_root, name))
-                out.write(full_path + "\n")
-                count += 1
-
-                if count % 10000 == 0:
-                    elapsed = time.time() - start
-                    rate = count / elapsed if elapsed > 0 else 0
-                    print(f"{count} files listed... ({rate:.1f} files/sec)")
-
-    os.replace(temp_path, manifest_path)
-
-    elapsed = time.time() - start
-    rate = count / elapsed if elapsed > 0 else 0
-    print(f"\nManifest complete: {manifest_path}")
-    print(f"Total files: {count}")
-    print(f"Elapsed: {elapsed:.1f} sec")
-    print(f"Rate: {rate:.1f} files/sec")
-
-
-def main():
-    if len(sys.argv) != 3:
-        print(f"Usage: {sys.argv[0]} <root_dir> <manifest.txt>")
-        sys.exit(1)
-
-    root_dir = sys.argv[1]
-    manifest_path = sys.argv[2]
-
-    try:
-        generate_manifest(root_dir, manifest_path)
-    except Exception as e:
-        print(f"ERROR: {e}")
-        sys.exit(2)
-
-
-if __name__ == "__main__":
-    main()
-
-===
-
-#!/usr/bin/env python3
-
-import os
-import sys
-import json
-import math
+app.py
+from flask import Flask, render_template, abort
 import sqlite3
-import hashlib
-import subprocess
-import traceback
-import re
-from datetime import datetime
+from pathlib import Path
+import os
+
+app = Flask(__name__)
+
+DB_PATH = os.environ.get("VIEWER_DB_PATH", "/path/to/your/db.sqlite3")
 
 
-DB_PATH = "cloud_index.db"
-
-IMAGE_EXTS = {
-    ".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".gif",
-    ".webp", ".bmp", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".rw2", ".orf"
-}
-VIDEO_EXTS = {
-    ".mp4", ".mov", ".m4v", ".avi", ".mkv", ".mts", ".m2ts", ".3gp", ".wmv"
-}
-DOC_EXTS = {
-    ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".txt", ".md", ".rtf"
-}
-AUDIO_EXTS = {
-    ".mp3", ".flac", ".aac", ".m4a", ".wav", ".ogg"
-}
-
-
-def connect_db():
+def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db(conn):
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS files (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        source_path TEXT NOT NULL,
-        sha256 TEXT NOT NULL,
-        short_sha256 TEXT,
-        file_size INTEGER,
-        mtime_epoch REAL,
-        ctime_epoch REAL,
-        media_type TEXT,
-        extension TEXT,
+def basename(p):
+    if not p:
+        return ""
+    return Path(p).name
 
-        is_canonical INTEGER DEFAULT 0,
-        is_duplicate INTEGER DEFAULT 0,
-        duplicate_of_file_id INTEGER,
-        duplicate_of_path TEXT,
-        duplicate_of_library_filename TEXT,
-        canonical_score INTEGER DEFAULT 0,
 
-        library_filename TEXT,
-        library_realpath TEXT,
+@app.template_filter("basename")
+def basename_filter(p):
+    return basename(p)
 
-        capture_time TEXT,
-        capture_time_source TEXT,
 
-        datetime_original TEXT,
-        subsec_datetime_original TEXT,
-        create_date TEXT,
-        subsec_create_date TEXT,
-        gps_datetime TEXT,
-        modify_date TEXT,
-        file_modify_date TEXT,
+@app.route("/")
+def dashboard():
+    conn = get_db()
 
-        make TEXT,
-        model TEXT,
-        lens_model TEXT,
-
-        image_width INTEGER,
-        image_height INTEGER,
-
-        gps_latitude TEXT,
-        gps_longitude TEXT,
-
-        exif_json TEXT
-    )
-    """)
-    conn.commit()
-
-
-def sha256_file(path, chunk_size=1024 * 1024):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while True:
-            chunk = f.read(chunk_size)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def detect_media_type(path):
-    ext = os.path.splitext(path)[1].lower()
-    if ext in IMAGE_EXTS:
-        return "photos"
-    if ext in VIDEO_EXTS:
-        return "videos"
-    if ext in AUDIO_EXTS:
-        return "audio"
-    if ext in DOC_EXTS:
-        return "docs"
-    return "other"
-
-
-def run_exiftool(path):
-    try:
-        result = subprocess.run(
-            ["exiftool", "-json", path],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        data = json.loads(result.stdout)
-        return data[0] if data else {}
-    except Exception:
-        return {}
-
-
-def safe_int(v):
-    if v is None or v == "":
-        return None
-    try:
-        return int(v)
-    except Exception:
-        try:
-            return int(float(v))
-        except Exception:
-            return None
-
-
-def pick_capture_time(meta):
-    ordered = [
-        ("SubSecDateTimeOriginal", "exif_subsec_datetimeoriginal"),
-        ("DateTimeOriginal", "exif_datetimeoriginal"),
-        ("SubSecCreateDate", "exif_subsec_createdate"),
-        ("CreateDate", "exif_createdate"),
-        ("GPSDateTime", "exif_gpsdatetime"),
-        ("ModifyDate", "exif_modifydate"),
-        ("FileModifyDate", "file_modify_date"),
-    ]
-    for key, source in ordered:
-        value = meta.get(key)
-        if value not in (None, ""):
-            return value, source
-    return None, None
-
-
-def parse_exif_dt(dt_str):
-    if not dt_str:
-        return None
-    for fmt in (
-        "%Y:%m:%d %H:%M:%S.%f%z",
-        "%Y:%m:%d %H:%M:%S%z",
-        "%Y:%m:%d %H:%M:%S.%f",
-        "%Y:%m:%d %H:%M:%S",
-    ):
-        try:
-            return datetime.strptime(dt_str, fmt)
-        except ValueError:
-            pass
-    return None
-
-
-def normalize_timestamp_for_filename(dt_str):
-    dt = parse_exif_dt(dt_str)
-    if dt:
-        if dt.microsecond:
-            ms = int(dt.microsecond / 1000)
-            return dt.strftime("%Y-%m-%d_%H-%M-%S") + f".{ms:03d}"
-        return dt.strftime("%Y-%m-%d_%H-%M-%S")
-    return "unknown-time"
-
-
-def slugify(text):
-    if not text:
-        return None
-    text = text.strip().lower()
-    text = re.sub(r"[^\w\s-]", " ", text)
-    text = re.sub(r"[\s_]+", "-", text)
-    text = re.sub(r"-+", "-", text)
-    text = text.strip("-")
-    return text or None
-
-
-def infer_slug(info):
-    for key in ("model", "make", "lens_model"):
-        val = info.get(key)
-        s = slugify(val)
-        if s:
-            return s
-    return None
-
-
-def compute_canonical_score(meta):
-    score = 0
-
-    if meta.get("SubSecDateTimeOriginal"):
-        score += 200
-    elif meta.get("DateTimeOriginal"):
-        score += 180
-
-    if meta.get("SubSecCreateDate"):
-        score += 120
-    elif meta.get("CreateDate"):
-        score += 100
-
-    if meta.get("GPSDateTime"):
-        score += 60
-
-    if meta.get("gps_latitude") not in (None, "") and meta.get("gps_longitude") not in (None, ""):
-        score += 40
-
-    if meta.get("Make"):
-        score += 20
-    if meta.get("Model"):
-        score += 20
-    if meta.get("LensModel"):
-        score += 10
-
-    if meta.get("ImageWidth") not in (None, "") and meta.get("ImageHeight") not in (None, ""):
-        score += 15
-
-    if meta.get("ModifyDate"):
-        score += 8
-    if meta.get("FileModifyDate"):
-        score += 3
-
-    return score
-
-
-def build_info(path):
-    st = os.stat(path)
-    meta = run_exiftool(path)
-    ext = os.path.splitext(path)[1].lower()
-    media_type = detect_media_type(path)
-    sha = sha256_file(path)
-
-    capture_time, capture_time_source = pick_capture_time(meta)
-
-    info = {
-        "source_path": os.path.abspath(path),
-        "sha256": sha,
-        "short_sha256": sha[:12],
-        "file_size": st.st_size,
-        "mtime_epoch": st.st_mtime,
-        "ctime_epoch": st.st_ctime,
-        "media_type": media_type,
-        "extension": ext,
-
-        "capture_time": capture_time,
-        "capture_time_source": capture_time_source,
-
-        "datetime_original": meta.get("DateTimeOriginal"),
-        "subsec_datetime_original": meta.get("SubSecDateTimeOriginal"),
-        "create_date": meta.get("CreateDate"),
-        "subsec_create_date": meta.get("SubSecCreateDate"),
-        "gps_datetime": meta.get("GPSDateTime"),
-        "modify_date": meta.get("ModifyDate"),
-        "file_modify_date": meta.get("FileModifyDate"),
-
-        "make": meta.get("Make"),
-        "model": meta.get("Model"),
-        "lens_model": meta.get("LensModel"),
-
-        "image_width": safe_int(meta.get("ImageWidth")),
-        "image_height": safe_int(meta.get("ImageHeight")),
-
-        "gps_latitude": str(meta.get("GPSLatitude")) if meta.get("GPSLatitude") is not None else None,
-        "gps_longitude": str(meta.get("GPSLongitude")) if meta.get("GPSLongitude") is not None else None,
-
-        "exif_json": json.dumps(meta, ensure_ascii=False),
-    }
-
-    info["canonical_score"] = compute_canonical_score({
-        **meta,
-        "gps_latitude": info["gps_latitude"],
-        "gps_longitude": info["gps_longitude"],
-    })
-    return info
-
-
-def build_library_filename(info):
-    best_ts = (
-        info.get("subsec_datetime_original")
-        or info.get("datetime_original")
-        or info.get("subsec_create_date")
-        or info.get("create_date")
-        or info.get("gps_datetime")
-        or info.get("modify_date")
-        or info.get("file_modify_date")
-    )
-    ts_part = normalize_timestamp_for_filename(best_ts)
-    slug = infer_slug(info)
-    short_sha = info["short_sha256"]
-    ext = (info.get("extension") or "").lower()
-
-    if slug:
-        return f"{ts_part}_{slug}_{short_sha}{ext}"
-    return f"{ts_part}_{short_sha}{ext}"
-
-
-def compare_datetime_field(new_val, old_val):
-    new_dt = parse_exif_dt(new_val)
-    old_dt = parse_exif_dt(old_val)
-
-    if new_dt and not old_dt:
-        return 1
-    if old_dt and not new_dt:
-        return -1
-    if new_dt and old_dt:
-        if new_dt < old_dt:
-            return 1
-        if new_dt > old_dt:
-            return -1
-    return 0
-
-
-def compare_presence(new_val, old_val):
-    new_has = new_val not in (None, "")
-    old_has = old_val not in (None, "")
-    if new_has and not old_has:
-        return 1
-    if old_has and not new_has:
-        return -1
-    return 0
-
-
-def compare_dimensions(new_info, old_row):
-    new_w = new_info.get("image_width")
-    new_h = new_info.get("image_height")
-    old_w = old_row["image_width"]
-    old_h = old_row["image_height"]
-
-    new_has = new_w is not None and new_h is not None
-    old_has = old_w is not None and old_h is not None
-
-    if new_has and not old_has:
-        return 1
-    if old_has and not new_has:
-        return -1
-    return 0
-
-
-def compare_gps_presence(new_info, old_row):
-    new_has = (
-        new_info.get("gps_latitude") not in (None, "") and
-        new_info.get("gps_longitude") not in (None, "")
-    )
-    old_has = (
-        old_row["gps_latitude"] not in (None, "") and
-        old_row["gps_longitude"] not in (None, "")
-    )
-    if new_has and not old_has:
-        return 1
-    if old_has and not new_has:
-        return -1
-    return 0
-
-
-def is_new_file_better_canonical(new_info, old_row):
-    checks = [
-        lambda: compare_datetime_field(new_info.get("subsec_datetime_original"), old_row["subsec_datetime_original"]),
-        lambda: compare_datetime_field(new_info.get("datetime_original"), old_row["datetime_original"]),
-        lambda: compare_datetime_field(new_info.get("subsec_create_date"), old_row["subsec_create_date"]),
-        lambda: compare_datetime_field(new_info.get("create_date"), old_row["create_date"]),
-        lambda: compare_datetime_field(new_info.get("gps_datetime"), old_row["gps_datetime"]),
-        lambda: compare_gps_presence(new_info, old_row),
-        lambda: compare_presence(new_info.get("make"), old_row["make"]),
-        lambda: compare_presence(new_info.get("model"), old_row["model"]),
-        lambda: compare_dimensions(new_info, old_row),
-        lambda: compare_datetime_field(new_info.get("modify_date"), old_row["modify_date"]),
-        lambda: compare_datetime_field(new_info.get("file_modify_date"), old_row["file_modify_date"]),
-    ]
-
-    for check in checks:
-        result = check()
-        if result > 0:
-            return True
-        if result < 0:
-            return False
-
-    new_mtime = new_info.get("mtime_epoch")
-    old_mtime = old_row["mtime_epoch"]
-
-    if new_mtime is not None and old_mtime is not None:
-        if new_mtime < old_mtime:
-            return True
-        if new_mtime > old_mtime:
-            return False
-
-    return False
-
-
-def find_exact_existing_scan(conn, info):
-    return conn.execute("""
-        SELECT *
+    total_files = conn.execute("""
+        SELECT COUNT(*) AS c
         FROM files
-        WHERE source_path = ?
-          AND sha256 = ?
-          AND file_size = ?
-          AND mtime_epoch = ?
-        ORDER BY id DESC
-        LIMIT 1
-    """, (
-        info["source_path"],
-        info["sha256"],
-        info["file_size"],
-        info["mtime_epoch"],
-    )).fetchone()
+    """).fetchone()["c"]
 
-
-def find_canonical_by_sha256(conn, sha256):
-    return conn.execute("""
-        SELECT *
-        FROM files
-        WHERE sha256 = ? AND is_canonical = 1
-        ORDER BY id DESC
-        LIMIT 1
-    """, (sha256,)).fetchone()
-
-
-def insert_file_row(conn, info, is_canonical, is_duplicate,
-                    duplicate_of_file_id=None,
-                    duplicate_of_path=None,
-                    duplicate_of_library_filename=None,
-                    library_filename=None):
-    cur = conn.execute("""
-        INSERT INTO files (
-            source_path, sha256, short_sha256, file_size, mtime_epoch, ctime_epoch,
-            media_type, extension,
-            is_canonical, is_duplicate, duplicate_of_file_id, duplicate_of_path,
-            duplicate_of_library_filename, canonical_score,
-            library_filename, library_realpath,
-            capture_time, capture_time_source,
-            datetime_original, subsec_datetime_original,
-            create_date, subsec_create_date,
-            gps_datetime, modify_date, file_modify_date,
-            make, model, lens_model,
-            image_width, image_height,
-            gps_latitude, gps_longitude,
-            exif_json
-        ) VALUES (
-            ?, ?, ?, ?, ?, ?,
-            ?, ?,
-            ?, ?, ?, ?,
-            ?, ?,
-            ?, NULL,
-            ?, ?,
-            ?, ?,
-            ?, ?,
-            ?, ?, ?,
-            ?, ?, ?,
-            ?, ?,
-            ?, ?,
-            ?
+    duplicate_groups = conn.execute("""
+        SELECT COUNT(*) AS c
+        FROM files f
+        WHERE EXISTS (
+            SELECT 1
+            FROM files d
+            WHERE d.duplicate_of_file_id = f.file_id
         )
-    """, (
-        info["source_path"], info["sha256"], info["short_sha256"], info["file_size"], info["mtime_epoch"], info["ctime_epoch"],
-        info["media_type"], info["extension"],
-        is_canonical, is_duplicate, duplicate_of_file_id, duplicate_of_path,
-        duplicate_of_library_filename, info["canonical_score"],
-        library_filename,
-        info["capture_time"], info["capture_time_source"],
-        info["datetime_original"], info["subsec_datetime_original"],
-        info["create_date"], info["subsec_create_date"],
-        info["gps_datetime"], info["modify_date"], info["file_modify_date"],
-        info["make"], info["model"], info["lens_model"],
-        info["image_width"], info["image_height"],
-        info["gps_latitude"], info["gps_longitude"],
-        info["exif_json"]
-    ))
-    conn.commit()
-    return cur.lastrowid
+    """).fetchone()["c"]
 
-
-def promote_row_to_canonical(conn, row_id, library_filename):
-    conn.execute("""
-        UPDATE files
-        SET is_canonical = 1,
-            is_duplicate = 0,
-            duplicate_of_file_id = NULL,
-            duplicate_of_path = NULL,
-            duplicate_of_library_filename = NULL,
-            library_filename = ?
-        WHERE id = ?
-    """, (library_filename, row_id))
-    conn.commit()
-
-
-def demote_row_to_duplicate(conn, row_id, canonical_id, canonical_source_path, canonical_library_filename):
-    conn.execute("""
-        UPDATE files
-        SET is_canonical = 0,
-            is_duplicate = 1,
-            duplicate_of_file_id = ?,
-            duplicate_of_path = ?,
-            duplicate_of_library_filename = ?,
-            library_filename = NULL
-        WHERE id = ?
-    """, (canonical_id, canonical_source_path, canonical_library_filename, row_id))
-    conn.commit()
-
-
-def reassign_duplicates_to_canonical(conn, sha256, canonical_id, canonical_source_path, canonical_library_filename):
-    conn.execute("""
-        UPDATE files
-        SET duplicate_of_file_id = ?,
-            duplicate_of_path = ?,
-            duplicate_of_library_filename = ?,
-            library_filename = NULL
-        WHERE sha256 = ?
-          AND id != ?
-          AND is_canonical = 0
-    """, (
-        canonical_id,
-        canonical_source_path,
-        canonical_library_filename,
-        sha256,
-        canonical_id
-    ))
-    conn.commit()
-
-
-def gather_files(paths):
-    out = []
-    for p in paths:
-        p = os.path.abspath(p)
-        if os.path.isfile(p):
-            out.append(p)
-        elif os.path.isdir(p):
-            for root, _, files in os.walk(p):
-                for f in files:
-                    out.append(os.path.join(root, f))
-    return out
-
-
-def print_result(prefix, info, extra=""):
-    ct = info.get("capture_time") or "-"
-    cts = info.get("capture_time_source") or "-"
-    print(f"{prefix:10} {info['short_sha256']} {ct:24} {cts:28} {info['source_path']}{extra}")
-
-
-def main():
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <file-or-dir> [more paths...]")
-        sys.exit(1)
-
-    conn = connect_db()
-    init_db(conn)
-
-    files = gather_files(sys.argv[1:])
-    print(f"Found {len(files)} file(s):")
-
-    for f in files:
-        try:
-            info = build_info(f)
-
-            existing_exact = find_exact_existing_scan(conn, info)
-            if existing_exact:
-                print_result("SKIP", info, " already_scanned_exact")
-                continue
-
-            existing_canonical = find_canonical_by_sha256(conn, info["sha256"])
-
-            if not existing_canonical:
-                library_filename = build_library_filename(info)
-                new_id = insert_file_row(
-                    conn, info,
-                    is_canonical=1,
-                    is_duplicate=0,
-                    library_filename=library_filename
-                )
-                print_result("CANONICAL", info, f" LIBRARY_FILENAME={library_filename} ID={new_id}")
-                continue
-
-            if is_new_file_better_canonical(info, existing_canonical):
-                new_library_filename = build_library_filename(info)
-
-                new_id = insert_file_row(
-                    conn, info,
-                    is_canonical=1,
-                    is_duplicate=0,
-                    library_filename=new_library_filename
-                )
-
-                demote_row_to_duplicate(
-                    conn,
-                    existing_canonical["id"],
-                    new_id,
-                    info["source_path"],
-                    new_library_filename
-                )
-
-                reassign_duplicates_to_canonical(
-                    conn,
-                    info["sha256"],
-                    new_id,
-                    info["source_path"],
-                    new_library_filename
-                )
-
-                print_result(
-                    "PROMOTED",
-                    info,
-                    f" NEW_ID={new_id} LIBRARY_FILENAME={new_library_filename} "
-                    f"OLD_CANONICAL_ID={existing_canonical['id']} OLD_SOURCE={existing_canonical['source_path']}"
-                )
-            else:
-                dup_id = insert_file_row(
-                    conn, info,
-                    is_canonical=0,
-                    is_duplicate=1,
-                    duplicate_of_file_id=existing_canonical["id"],
-                    duplicate_of_path=existing_canonical["source_path"],
-                    duplicate_of_library_filename=existing_canonical["library_filename"],
-                    library_filename=None
-                )
-                print_result(
-                    "DUPLICATE",
-                    info,
-                    f" score={info['canonical_score']} <= current={existing_canonical['canonical_score']} "
-                    f"CANONICAL_ID={existing_canonical['id']} "
-                    f"CANONICAL_SOURCE={existing_canonical['source_path']} "
-                    f"CANONICAL_LIBRARY_FILENAME={existing_canonical['library_filename']} "
-                    f"ID={dup_id}"
-                )
-
-        except Exception as e:
-            print(f"ERROR reading {f}: {e}")
-            traceback.print_exc()
+    # Placeholder until review table exists
+    new_groups = duplicate_groups
+    viewed_groups = 0
+    reviewed_groups = 0
+    marked_for_deletion = 0
 
     conn.close()
 
+    return render_template(
+        "dashboard.html",
+        total_files=total_files,
+        duplicate_groups=duplicate_groups,
+        new_groups=new_groups,
+        viewed_groups=viewed_groups,
+        reviewed_groups=reviewed_groups,
+        marked_for_deletion=marked_for_deletion,
+    )
+
+
+@app.route("/duplicates")
+def duplicates():
+    conn = get_db()
+
+    groups = conn.execute("""
+        SELECT
+            f.file_id AS canonical_file_id,
+            f.path AS canonical_path,
+            COALESCE(f.filename, '') AS canonical_filename,
+            COALESCE(f.media_type, 'unknown') AS media_type,
+            COALESCE(f.canonical_score, 0) AS canonical_score,
+            COUNT(d.file_id) AS duplicate_count
+        FROM files f
+        JOIN files d
+            ON d.duplicate_of_file_id = f.file_id
+        GROUP BY
+            f.file_id,
+            f.path,
+            f.filename,
+            f.media_type,
+            f.canonical_score
+        ORDER BY duplicate_count DESC, f.file_id DESC
+    """).fetchall()
+
+    conn.close()
+
+    return render_template("duplicates.html", groups=groups)
+
+
+@app.route("/duplicates/<int:canonical_file_id>")
+def duplicate_detail(canonical_file_id):
+    conn = get_db()
+
+    canonical = conn.execute("""
+        SELECT
+            file_id,
+            path,
+            COALESCE(filename, '') AS filename,
+            COALESCE(media_type, 'unknown') AS media_type,
+            COALESCE(canonical_score, 0) AS canonical_score,
+            size_bytes,
+            sha256
+        FROM files
+        WHERE file_id = ?
+    """, (canonical_file_id,)).fetchone()
+
+    if canonical is None:
+        conn.close()
+        abort(404)
+
+    duplicates = conn.execute("""
+        SELECT
+            file_id,
+            path,
+            COALESCE(filename, '') AS filename,
+            COALESCE(media_type, 'unknown') AS media_type,
+            COALESCE(canonical_score, 0) AS canonical_score,
+            size_bytes,
+            sha256
+        FROM files
+        WHERE duplicate_of_file_id = ?
+        ORDER BY canonical_score DESC, file_id DESC
+    """, (canonical_file_id,)).fetchall()
+
+    conn.close()
+
+    return render_template(
+        "duplicate_detail.html",
+        canonical=canonical,
+        duplicates=duplicates,
+    )
+
 
 if __name__ == "__main__":
-    main()
+    app.run(debug=True)
+templates/base.html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title or "Duplicate Viewer" }}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <h1><a href="{{ url_for('dashboard') }}">Duplicate Viewer</a></h1>
+      <nav>
+        <a href="{{ url_for('dashboard') }}">Dashboard</a>
+        <a href="{{ url_for('duplicates') }}">Duplicates</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
+templates/dashboard.html
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+  <h2>Dashboard</h2>
+
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">Total files</div>
+      <div class="stat-value">{{ total_files }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Duplicate groups</div>
+      <div class="stat-value">{{ duplicate_groups }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">New groups</div>
+      <div class="stat-value">{{ new_groups }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Viewed groups</div>
+      <div class="stat-value">{{ viewed_groups }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Reviewed groups</div>
+      <div class="stat-value">{{ reviewed_groups }}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Marked for deletion</div>
+      <div class="stat-value">{{ marked_for_deletion }}</div>
+    </div>
+  </div>
+
+  <div class="actions">
+    <a class="action-card" href="{{ url_for('duplicates') }}">Browse Duplicate Groups</a>
+  </div>
+</section>
+{% endblock %}
+templates/duplicates.html
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+  <h2>Duplicate Groups</h2>
+
+  {% if not groups %}
+    <p>No duplicate groups found.</p>
+  {% else %}
+    <div class="groups-grid">
+      {% for g in groups %}
+        <a class="group-link" href="{{ url_for('duplicate_detail', canonical_file_id=g.canonical_file_id) }}">
+          <article class="group-card">
+            <div class="stack">
+              <div class="stack-card stack-back stack-back-2"></div>
+              <div class="stack-card stack-back stack-back-1"></div>
+              <div class="stack-card stack-front">
+                <div class="thumb placeholder">{{ g.media_type }}</div>
+              </div>
+              <div class="count-badge">+{{ g.duplicate_count }}</div>
+            </div>
+
+            <div class="group-meta">
+              <div class="group-title">
+                {{ g.canonical_filename or (g.canonical_path|basename) }}
+              </div>
+              <div class="group-sub">
+                {{ g.media_type }} · score {{ g.canonical_score }}
+              </div>
+              <div class="group-path">
+                {{ g.canonical_path }}
+              </div>
+              <div class="status-row">
+                <span class="status-badge status-new">new</span>
+              </div>
+            </div>
+          </article>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
+templates/duplicate_detail.html
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+  <p><a href="{{ url_for('duplicates') }}">← Back to duplicate groups</a></p>
+
+  <div class="detail-header">
+    <h2>Group {{ canonical.file_id }}</h2>
+    <span class="status-badge status-new">new</span>
+  </div>
+
+  <h3>Canonical</h3>
+  <article class="file-card canonical-card">
+    <div class="thumb large placeholder">{{ canonical.media_type }}</div>
+    <div class="file-meta">
+      <div><strong>{{ canonical.filename or (canonical.path|basename) }}</strong></div>
+      <div>Path: {{ canonical.path }}</div>
+      <div>Media type: {{ canonical.media_type }}</div>
+      <div>Score: {{ canonical.canonical_score }}</div>
+      <div>Size: {{ canonical.size_bytes }}</div>
+      <details>
+        <summary>More details</summary>
+        <div>SHA256: {{ canonical.sha256 }}</div>
+        <div>File ID: {{ canonical.file_id }}</div>
+      </details>
+    </div>
+  </article>
+
+  <div class="detail-actions">
+    <button disabled>Open Compare</button>
+    <button disabled>Mark Reviewed</button>
+    <button disabled>Keep All</button>
+    <button disabled>Keep One</button>
+    <button disabled>Delete Duplicates</button>
+  </div>
+
+  <h3>Duplicates ({{ duplicates|length }})</h3>
+
+  {% if not duplicates %}
+    <p>No duplicates found for this canonical file.</p>
+  {% else %}
+    <div class="detail-grid">
+      {% for f in duplicates %}
+        <article class="file-card">
+          <div class="thumb placeholder">{{ f.media_type }}</div>
+          <div class="file-meta">
+            <div><strong>{{ f.filename or (f.path|basename) }}</strong></div>
+            <div>Path: {{ f.path }}</div>
+            <div>Media type: {{ f.media_type }}</div>
+            <div>Score: {{ f.canonical_score }}</div>
+            <div>Size: {{ f.size_bytes }}</div>
+            <details>
+              <summary>More details</summary>
+              <div>SHA256: {{ f.sha256 }}</div>
+              <div>File ID: {{ f.file_id }}</div>
+            </details>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
+static/style.css
+:root {
+  --bg: #f6f7fb;
+  --card: #ffffff;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --border: #e5e7eb;
+  --accent: #2563eb;
+  --shadow: 0 6px 18px rgba(0,0,0,0.08);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.container {
+  width: min(1100px, 92%);
+  margin: 0 auto;
+}
+
+.site-header {
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 24px;
+}
+
+.header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 0;
+}
+
+.header-inner nav {
+  display: flex;
+  gap: 16px;
+}
+
+.stats-grid,
+.groups-grid,
+.detail-grid {
+  display: grid;
+  gap: 16px;
+}
+
+.stats-grid {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
+.groups-grid {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.detail-grid {
+  grid-template-columns: 1fr;
+}
+
+.stat-card,
+.group-card,
+.file-card,
+.action-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.stat-card {
+  padding: 16px;
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.stat-value {
+  font-size: 28px;
+  font-weight: 700;
+  margin-top: 6px;
+}
+
+.actions {
+  margin-top: 24px;
+}
+
+.action-card {
+  display: inline-block;
+  padding: 14px 18px;
+}
+
+.group-link {
+  color: inherit;
+}
+
+.group-card {
+  padding: 14px;
+}
+
+.stack {
+  position: relative;
+  width: 100%;
+  height: 180px;
+  margin-bottom: 12px;
+}
+
+.stack-card {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+
+.stack-back-1 {
+  transform: translate(8px, 8px);
+  background: #f3f4f6;
+}
+
+.stack-back-2 {
+  transform: translate(16px, 16px);
+  background: #e5e7eb;
+}
+
+.stack-front {
+  z-index: 3;
+  overflow: hidden;
+}
+
+.thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 14px;
+  text-transform: uppercase;
+}
+
+.thumb.large {
+  min-height: 220px;
+}
+
+.placeholder {
+  background: linear-gradient(135deg, #eef2ff, #f3f4f6);
+}
+
+.count-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  background: #111827;
+  color: white;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.group-title {
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.group-sub,
+.group-path {
+  color: var(--muted);
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.status-row {
+  margin-top: 10px;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-new {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.detail-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.file-card {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+
+.canonical-card {
+  border: 2px solid #93c5fd;
+}
+
+.file-meta {
+  font-size: 14px;
+}
+
+.file-meta > div {
+  margin-bottom: 6px;
+}
+
+.detail-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 18px 0 24px;
+}
+
+button {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: white;
+}
+
+@media (max-width: 720px) {
+  .file-card {
+    grid-template-columns: 1fr;
+  }
+}
