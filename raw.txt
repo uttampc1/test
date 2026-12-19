@@ -1,101 +1,40 @@
-{% extends "base.html" %}
+    ext_labels = {
+        "txt": "TXT",
+        "md": "MD",
+        "rst": "RST",
+        "c": "C",
+        "h": "H",
+        "cpp": "CPP",
+        "cc": "CPP",
+        "cxx": "CXX",
+        "hpp": "HPP",
+        "py": "PY",
+        "js": "JS",
+        "ts": "TS",
+        "html": "HTML",
+        "css": "CSS",
+        "json": "JSON",
+        "xml": "XML",
+        "sh": "SH",
+        "yaml": "YAML",
+        "yml": "YAML",
+        "toml": "TOML",
+        "ini": "INI",
+        "log": "LOG",
+        "csv": "CSV",
+        "pdf": "PDF",
+    }
 
-{% block content %}
-<section>
-  <h2>All Files</h2>
+    if mime_type:
+        if mime_type.startswith("image/"):
+            return "IMAGE"
+        if mime_type == "application/pdf":
+            return "PDF"
+        if mime_type.startswith("video/"):
+            return "VIDEO"
+        if mime_type.startswith("audio/"):
+            return "AUDIO"
+        if mime_type.startswith("text/"):
+            return ext_labels.get(ext, "TEXT")
 
-  {% if not rows %}
-    <p>No canonical files found.</p>
-  {% else %}
-    <div class="groups-grid">
-      {% for g in rows %}
-        <a class="group-link" href="{{ url_for('duplicate_detail', canonical_file_id=g.canonical_file_id) }}">
-          <article class="group-card">
-            <div class="stack">
-              {% if g.duplicate_count > 0 %}
-                <div class="stack-card stack-back stack-back-2"></div>
-                <div class="stack-card stack-back stack-back-1"></div>
-              {% endif %}
-
-              <div class="stack-card stack-front">
-                {% if g.media_type == 'photos' %}
-                  <img class="thumb-image" src="{{ url_for('media_file', file_id=g.canonical_file_id) }}" alt="">
-                {% else %}
-                  <div class="thumb placeholder">{{ g.media_type }}</div>
-                {% endif %}
-              </div>
-
-              {% if g.duplicate_count > 0 %}
-                <div class="count-badge">+{{ g.duplicate_count }}</div>
-              {% endif %}
-            </div>
-
-            <div class="group-meta">
-              <div class="group-title">
-                {{ g.canonical_path|basename }}
-              </div>
-
-              <div class="group-sub">
-                {{ g.media_type }}{% if g.extension %} · .{{ g.extension }}{% endif %}
-              </div>
-
-              <div class="group-sub">
-                {{ g.file_size }} bytes
-              </div>
-
-              <div class="group-path">
-                {{ g.canonical_path }}
-              </div>
-
-              <div class="status-row">
-                {% if g.duplicate_count > 0 %}
-                  <span class="status-badge status-new">{{ g.duplicate_count }} duplicates</span>
-                {% else %}
-                  <span class="status-badge">single copy</span>
-                {% endif %}
-              </div>
-            </div>
-          </article>
-        </a>
-      {% endfor %}
-    </div>
-  {% endif %}
-</section>
-{% endblock %}
-
-
-==
-
-@app.route("/files")
-def all_files():
-    conn = get_db()
-
-    rows = conn.execute("""
-        SELECT
-            f.id AS canonical_file_id,
-            f.source_path AS canonical_path,
-            f.library_realpath AS canonical_library_path,
-            f.media_type,
-            f.extension,
-            f.file_size,
-            COUNT(d.id) AS duplicate_count
-        FROM files f
-        LEFT JOIN files d
-            ON d.duplicate_of_file_id = f.id
-        WHERE f.is_canonical = 1
-        GROUP BY
-            f.id,
-            f.source_path,
-            f.library_realpath,
-            f.media_type,
-            f.extension,
-            f.file_size
-        ORDER BY f.source_path
-    """).fetchall()
-
-    conn.close()
-
-    return render_template("all_files.html", rows=rows)
-
-==
-
+    return ext_labels.get(ext, "FILE")
