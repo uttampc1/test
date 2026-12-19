@@ -1,116 +1,177 @@
-@app.route("/files")
-def all_files():
-    conn = get_db()
+:root {
+  --bg: #f8fafc;
+  --panel: #ffffff;
+  --panel-muted: #f3f4f6;
+  --border: #e5e7eb;
+  --text: #111827;
+  --muted: #6b7280;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --danger: #dc2626;
+  --success: #059669;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --radius: 12px;
+}
 
-    rows = conn.execute("""
-        SELECT
-            f.id AS canonical_file_id,
-            f.source_path AS canonical_path,
-            f.library_realpath AS canonical_library_path,
-            f.media_type,
-            f.extension,
-            f.file_size,
-            COUNT(d.id) AS duplicate_count
-        FROM files f
-        LEFT JOIN files d
-            ON d.duplicate_of_file_id = f.id
-        WHERE f.is_canonical = 1
-        GROUP BY
-            f.id,
-            f.source_path,
-            f.library_realpath,
-            f.media_type,
-            f.extension,
-            f.file_size
-        ORDER BY f.source_path
-    """).fetchall()
+* {
+  box-sizing: border-box;
+}
 
-    conn.close()
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
 
-    return render_template("all_files.html", rows=rows)
+a {
+  color: inherit;
+}
 
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px;
+}
 
+/* Header / nav */
 
+.site-header {
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
 
-====
-templates/all_files.html
-{% extends "base.html" %}
+.site-header-inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
 
-{% block content %}
-<div class="page-header">
-  <div>
-    <h1>All Files</h1>
-    <p class="muted">One card per canonical file. Files with duplicates show stack count.</p>
-  </div>
-</div>
+.site-title {
+  font-size: 1.2rem;
+  font-weight: 700;
+  text-decoration: none;
+}
 
-{% if rows %}
-  <div class="group-grid">
-    {% for g in rows %}
-      <a class="group-card-link" href="{{ url_for('duplicate_detail', canonical_file_id=g.canonical_file_id) }}">
-        <div class="group-card {% if g.duplicate_count > 0 %}has-duplicates{% endif %}">
-          <div class="thumb-wrap">
-            {% if g.media_type == 'photos' %}
-              <div class="thumb">
-                <img
-                  class="thumb-image"
-                  src="{{ url_for('media_file', file_id=g.canonical_file_id) }}"
-                  alt="{{ g.canonical_path|basename }}"
-                >
-              </div>
-            {% else %}
-              <div class="thumb placeholder">{{ g.media_type or 'file' }}</div>
-            {% endif %}
+.site-nav {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
 
-            {% if g.duplicate_count > 0 %}
-              <div class="stack-badge">+{{ g.duplicate_count }}</div>
-            {% endif %}
-          </div>
+.site-nav a {
+  text-decoration: none;
+  color: var(--muted);
+  font-weight: 500;
+}
 
-          <div class="group-meta">
-            <div class="group-title">{{ g.canonical_path|basename }}</div>
-            <div class="muted small">{{ g.canonical_path }}</div>
-            <div class="muted small">
-              {{ g.media_type or 'unknown' }}
-              {% if g.file_size %}
-                · {{ g.file_size }} bytes
-              {% endif %}
-            </div>
-          </div>
-        </div>
-      </a>
-    {% endfor %}
-  </div>
-{% else %}
-  <div class="empty-state">
-    <p>No canonical files found.</p>
-  </div>
-{% endif %}
-{% endblock %}
+.site-nav a:hover {
+  color: var(--text);
+}
+
+/* Typography */
+
+h1, h2, h3 {
+  margin-top: 0;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.9rem;
+}
+
+/* Buttons */
+
+.button,
+button.button {
+  display: inline-block;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--primary);
+  color: white;
+  text-decoration: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:hover,
+button.button:hover {
+  background: var(--primary-hover);
+}
+
+.button.secondary {
+  background: white;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.button.secondary:hover {
+  background: var(--panel-muted);
+}
+
+.button.danger {
+  background: var(--danger);
+}
+
+.button.danger:hover {
+  filter: brightness(0.95);
+}
 
 .dashboard-actions {
   display: flex;
   gap: 12px;
-  margin: 20px 0;
+  flex-wrap: wrap;
+  margin: 20px 0 28px 0;
 }
 
-.button {
-  display: inline-block;
-  padding: 10px 14px;
-  background: #2563eb;
-  color: white;
-  text-decoration: none;
-  border-radius: 8px;
-  font-weight: 600;
+/* Stat cards */
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
 }
 
-.button:hover {
-  background: #1d4ed8;
+.stat-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: var(--shadow);
 }
+
+.stat-label {
+  color: var(--muted);
+  font-size: 0.95rem;
+  margin-bottom: 8px;
+}
+
+.stat-value {
+  font-size: 1.8rem;
+  font-weight: 700;
+}
+
+/* Shared grid/card layout for duplicates + all files */
 
 .group-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 16px;
 }
 
@@ -120,13 +181,23 @@ templates/all_files.html
 }
 
 .group-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   padding: 12px;
-  background: white;
   display: flex;
   gap: 12px;
   align-items: flex-start;
+  box-shadow: var(--shadow);
+  min-height: 120px;
+}
+
+.group-card:hover {
+  border-color: #cbd5e1;
+}
+
+.group-card.has-duplicates {
+  border-left: 4px solid var(--primary);
 }
 
 .thumb-wrap {
@@ -134,12 +205,17 @@ templates/all_files.html
   flex: 0 0 auto;
 }
 
-.thumb {
+.thumb,
+.file-thumb {
   width: 96px;
   height: 96px;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
-  background: #f3f4f6;
+  background: var(--panel-muted);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .thumb-image {
@@ -149,11 +225,16 @@ templates/all_files.html
   display: block;
 }
 
-.thumb.placeholder {
-  display: grid;
-  place-items: center;
-  color: #6b7280;
+/* Placeholder for non-previewable content */
+.placeholder,
+.thumb.placeholder,
+.preview-placeholder {
+  color: var(--muted);
   font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: center;
+  padding: 8px;
 }
 
 .stack-badge {
@@ -163,24 +244,174 @@ templates/all_files.html
   background: #111827;
   color: white;
   font-size: 12px;
-  padding: 4px 8px;
+  line-height: 1;
+  padding: 5px 8px;
   border-radius: 999px;
+  border: 2px solid white;
 }
 
 .group-meta {
   min-width: 0;
+  flex: 1;
 }
 
 .group-title {
-  font-weight: 600;
+  font-weight: 700;
   margin-bottom: 6px;
   word-break: break-word;
 }
 
-.small {
+.path-text {
+  color: var(--muted);
   font-size: 0.9rem;
+  word-break: break-word;
+  margin-bottom: 6px;
 }
 
-.muted {
-  color: #6b7280;
+.meta-line {
+  color: var(--muted);
+  font-size: 0.88rem;
+  word-break: break-word;
+}
+
+/* Empty state */
+
+.empty-state {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* Detail page */
+
+.detail-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.2fr) minmax(320px, 1fr);
+  gap: 20px;
+}
+
+.detail-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+
+.preview-panel {
+  background: var(--panel-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  margin-bottom: 14px;
+}
+
+.large-image {
+  width: 100%;
+  max-height: 480px;
+  object-fit: contain;
+  display: block;
+  background: var(--panel-muted);
+}
+
+.file-info {
+  display: grid;
+  gap: 8px;
+}
+
+.info-row {
+  font-size: 0.95rem;
+  word-break: break-word;
+}
+
+.file-list {
+  display: grid;
+  gap: 12px;
+}
+
+.file-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fcfcfd;
+}
+
+.file-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.file-name {
+  font-weight: 600;
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+/* Inline code / path blocks */
+
+.codeish {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+  word-break: break-word;
+}
+
+/* Forms / actions */
+
+.inline-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.inline-form {
+  display: inline;
+}
+
+/* Responsive */
+
+@media (max-width: 900px) {
+  .detail-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .container,
+  .site-header-inner {
+    padding: 16px;
+  }
+
+  .group-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .group-card {
+    flex-direction: row;
+  }
+
+  .thumb,
+  .file-thumb {
+    width: 84px;
+    height: 84px;
+  }
+
+  .page-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
