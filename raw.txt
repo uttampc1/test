@@ -1,76 +1,101 @@
-.dashboard-actions {
-  display: flex;
-  gap: 12px;
-  margin: 20px 0;
-  flex-wrap: wrap;
-}
+{% extends "base.html" %}
 
-.button {
-  display: inline-block;
-  padding: 10px 14px;
-  background: #2563eb;
-  color: white;
-  text-decoration: none;
-  border-radius: 8px;
-  font-weight: 600;
-}
+{% block content %}
+<section>
+  <h2>All Files</h2>
 
-.button:hover {
-  background: #1d4ed8;
-}
+  {% if not rows %}
+    <p>No canonical files found.</p>
+  {% else %}
+    <div class="groups-grid">
+      {% for g in rows %}
+        <a class="group-link" href="{{ url_for('duplicate_detail', canonical_file_id=g.canonical_file_id) }}">
+          <article class="group-card">
+            <div class="stack">
+              {% if g.duplicate_count > 0 %}
+                <div class="stack-card stack-back stack-back-2"></div>
+                <div class="stack-card stack-back stack-back-1"></div>
+              {% endif %}
 
-.group-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 16px;
-}
+              <div class="stack-card stack-front">
+                {% if g.media_type == 'photos' %}
+                  <img class="thumb-image" src="{{ url_for('media_file', file_id=g.canonical_file_id) }}" alt="">
+                {% else %}
+                  <div class="thumb placeholder">{{ g.media_type }}</div>
+                {% endif %}
+              </div>
 
-.group-card-link {
-  text-decoration: none;
-  color: inherit;
-}
+              {% if g.duplicate_count > 0 %}
+                <div class="count-badge">+{{ g.duplicate_count }}</div>
+              {% endif %}
+            </div>
 
-.group-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  padding: 12px;
-  background: white;
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-}
+            <div class="group-meta">
+              <div class="group-title">
+                {{ g.canonical_path|basename }}
+              </div>
 
-.group-card.has-duplicates {
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.08);
-}
+              <div class="group-sub">
+                {{ g.media_type }}{% if g.extension %} · .{{ g.extension }}{% endif %}
+              </div>
 
-.thumb-wrap {
-  position: relative;
-  flex: 0 0 auto;
-}
+              <div class="group-sub">
+                {{ g.file_size }} bytes
+              </div>
 
-.stack-badge {
-  position: absolute;
-  right: -6px;
-  bottom: -6px;
-  background: #111827;
-  color: white;
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: 999px;
-}
+              <div class="group-path">
+                {{ g.canonical_path }}
+              </div>
 
-.group-meta {
-  min-width: 0;
-}
+              <div class="status-row">
+                {% if g.duplicate_count > 0 %}
+                  <span class="status-badge status-new">{{ g.duplicate_count }} duplicates</span>
+                {% else %}
+                  <span class="status-badge">single copy</span>
+                {% endif %}
+              </div>
+            </div>
+          </article>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
 
-.group-title {
-  font-weight: 600;
-  margin-bottom: 6px;
-  word-break: break-word;
-}
 
-.small {
-  font-size: 0.9rem;
-}
+==
+
+@app.route("/files")
+def all_files():
+    conn = get_db()
+
+    rows = conn.execute("""
+        SELECT
+            f.id AS canonical_file_id,
+            f.source_path AS canonical_path,
+            f.library_realpath AS canonical_library_path,
+            f.media_type,
+            f.extension,
+            f.file_size,
+            COUNT(d.id) AS duplicate_count
+        FROM files f
+        LEFT JOIN files d
+            ON d.duplicate_of_file_id = f.id
+        WHERE f.is_canonical = 1
+        GROUP BY
+            f.id,
+            f.source_path,
+            f.library_realpath,
+            f.media_type,
+            f.extension,
+            f.file_size
+        ORDER BY f.source_path
+    """).fetchall()
+
+    conn.close()
+
+    return render_template("all_files.html", rows=rows)
+
+==
 
