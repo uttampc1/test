@@ -1,101 +1,20 @@
-def deletion_eligibility(file_row, library_root):
-    """
-    Returns (can_mark_delete: bool, reason: str|None)
-    """
-    if file_row.get("is_canonical"):
-        return False, "Canonical file cannot be marked for deletion."
+from pathlib import PurePath
 
-    realpath = file_row.get("library_realpath")
-    if not realpath:
-        return False, "No library path recorded."
+def detect_hidden_flags(path_str):
+    p = PurePath(path_str)
+    parts = p.parts
 
-    realpath_abs = os.path.abspath(realpath)
-    library_root_abs = os.path.abspath(library_root)
+    if not parts:
+        return 0, 0
 
-    if not os.path.exists(realpath_abs):
-        return False, "Source file is missing."
+    filename = parts[-1]
+    parent_parts = parts[:-1]
 
-    try:
-        common = os.path.commonpath([library_root_abs, realpath_abs])
-    except ValueError:
-        common = None
+    is_hidden = int(filename.startswith('.') and filename not in ('.', '..'))
 
-    if common != library_root_abs:
-        return False, "File is outside managed library root."
-
-    if not os.access(realpath_abs, os.W_OK):
-        return False, "Source file is not writable."
-
-    return True, None
-
-
-==
-canonical = dict(canonical)
-canonical["can_mark_delete"], canonical["delete_block_reason"] = deletion_eligibility(canonical, library_root)
-===
-duplicates = [dict(r) for r in duplicates]
-
-for d in duplicates:
-    d["preview_kind"] = preview_kind(d.get("mime_type"))
-    d["preview_label"] = preview_label(d.get("mime_type"), d.get("extension"))
-    d["can_mark_delete"], d["delete_block_reason"] = deletion_eligibility(d, library_root)
-===
-<div class="file-actions">
-  {% if d.marked_for_deletion %}
-    <span class="status-badge status-delete">Marked for deletion</span>
-    <form method="post" action="{{ url_for('unmark_delete', file_id=d.id) }}">
-      <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
-      <input type="hidden" name="from_page" value="{{ from_page }}">
-      <button type="submit">Unmark</button>
-    </form>
-  {% else %}
-    {% if d.can_mark_delete %}
-      <form method="post" action="{{ url_for('mark_delete', file_id=d.id) }}">
-        <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
-        <input type="hidden" name="from_page" value="{{ from_page }}">
-        <button type="submit">Mark for deletion</button>
-      </form>
-    {% else %}
-      <span class="status-badge">{{ d.delete_block_reason }}</span>
-    {% endif %}
-  {% endif %}
-</div>
-==
-@app.post("/mark-delete/<int:file_id>")
-def mark_delete(file_id):
-    from_page = request.form.get("from_page", "duplicates")
-    canonical_file_id = request.form.get("canonical_file_id")
-
-    conn = get_db()
-
-    row = conn.execute("""
-        SELECT id, is_canonical, library_realpath
-        FROM files
-        WHERE id = ?
-    """, (file_id,)).fetchone()
-
-    if not row:
-        conn.close()
-        abort(404)
-
-    row = dict(row)
-    can_mark, reason = deletion_eligibility(row, app.config["LIBRARY_ROOT"])
-    if not can_mark:
-        conn.close()
-        abort(400, description=reason)
-
-    conn.execute("""
-        UPDATE files
-        SET marked_for_deletion = 1
-        WHERE id = ?
-    """, (file_id,))
-    conn.commit()
-    conn.close()
-
-    return redirect(url_for(
-        "duplicate_detail",
-        canonical_file_id=canonical_file_id,
-        from_page=from_page,
+    is_in_hidden_dir = int(any(
+        part.startswith('.') and part not in ('.', '..')
+        for part in parent_parts
     ))
 
-
+    return is_hidden, is_in_hidden_dir
