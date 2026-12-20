@@ -1,127 +1,76 @@
-@app.post("/mark-delete/<int:file_id>")
-def mark_delete(file_id):
-    from_page = request.form.get("from_page", "duplicates")
-    canonical_file_id = request.form.get("canonical_file_id")
-
+@app.route("/marked-for-deletion")
+def marked_for_deletion():
     conn = get_db()
-
-    row = conn.execute("""
-        SELECT id, is_canonical
+    rows = conn.execute("""
+        SELECT
+            id,
+            source_path,
+            library_realpath,
+            mime_type,
+            extension,
+            duplicate_of_file_id
         FROM files
-        WHERE id = ?
-    """, (file_id,)).fetchone()
-
-    if not row:
-        conn.close()
-        abort(404)
-
-    if row["is_canonical"]:
-        conn.close()
-        abort(400)
-
-    conn.execute("""
-        UPDATE files
-        SET marked_for_deletion = 1
-        WHERE id = ?
-    """, (file_id,))
-    conn.commit()
+        WHERE marked_for_deletion = 1
+        ORDER BY source_path
+    """).fetchall()
     conn.close()
 
-    return redirect(url_for(
-        "duplicate_detail",
-        canonical_file_id=canonical_file_id,
-        from_page=from_page,
-    ))
-@app.post("/unmark-delete/<int:file_id>")
-def unmark_delete(file_id):
-    from_page = request.form.get("from_page", "duplicates")
-    canonical_file_id = request.form.get("canonical_file_id")
+    rows = [dict(r) for r in rows]
+    for r in rows:
+        r["preview_kind"] = preview_kind(r.get("mime_type"))
+        r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
 
-    conn = get_db()
+    return render_template("marked_for_deletion.html", rows=rows)
+2) Template: templates/marked_for_deletion.html
+{% extends "base.html" %}
 
-    row = conn.execute("""
-        SELECT id
-        FROM files
-        WHERE id = ?
-    """, (file_id,)).fetchone()
+{% block content %}
+<h2>Marked for deletion</h2>
 
-    if not row:
-        conn.close()
-        abort(404)
+{% if not rows %}
+  <p>No files are marked for deletion.</p>
+{% else %}
+  <div class="grid">
+    {% for r in rows %}
+      <article class="group-card">
+        <a class="group-link"
+           href="{{ url_for('duplicate_detail', canonical_file_id=r.duplicate_of_file_id, from_page='marked') }}">
 
-    conn.execute("""
-        UPDATE files
-        SET marked_for_deletion = 0
-        WHERE id = ?
-    """, (file_id,))
-    conn.commit()
-    conn.close()
+          <div class="stack-card stack-front">
+            {% if r.preview_kind == 'image' %}
+              <img
+                class="thumb-image"
+                src="{{ url_for('media_file', file_id=r.id) }}"
+                alt="{{ r.source_path|basename }}">
+            {% else %}
+              <div class="thumb placeholder">{{ r.preview_label }}</div>
+            {% endif %}
+          </div>
 
-    return redirect(url_for(
-        "duplicate_detail",
-        canonical_file_id=canonical_file_id,
-        from_page=from_page,
-    ))
-Step 3: ensure detail query selects the field
-In duplicate_detail queries, include:
+          <div class="group-info">
+            <div class="group-title">{{ r.source_path|basename }}</div>
+          </div>
+        </a>
 
-marked_for_deletion
-for:
+        <div class="file-actions">
+          <form method="post" action="{{ url_for('unmark_delete', file_id=r.id) }}">
+            <input type="hidden" name="canonical_file_id" value="{{ r.duplicate_of_file_id }}">
+            <input type="hidden" name="from_page" value="marked">
+            <button type="submit">Unmark</button>
+          </form>
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+{% endif %}
+{% endblock %}
 
-canonical
-duplicates
-Step 4: update duplicate row template
-In duplicate_detail.html, for each duplicate item, add a small action area.
+===
 
-Example:
-
-<div class="file-actions">
-  {% if d.marked_for_deletion %}
-    <span class="status-badge status-delete">Marked for deletion</span>
-    <form method="post" action="{{ url_for('unmark_delete', file_id=d.id) }}">
-      <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
-      <input type="hidden" name="from_page" value="{{ from_page }}">
-      <button type="submit">Unmark</button>
-    </form>
-  {% else %}
-    <form method="post" action="{{ url_for('mark_delete', file_id=d.id) }}">
-      <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
-      <input type="hidden" name="from_page" value="{{ from_page }}">
-      <button type="submit">Mark for deletion</button>
-    </form>
-  {% endif %}
-</div>
-Use your actual duplicate loop variable name if not d.
-
-Step 5: optional canonical display
-For canonical row, just show:
-
-<div class="file-actions">
-  <span class="status-badge">Canonical</span>
-</div>
-No delete button yet.
-
-Step 6: CSS
-Add minimal styling:
-
-.file-actions {
-  margin-top: 10px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.status-badge {
-  display: inline-block;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: #e5e7eb;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.status-delete {
-  background: #fee2e2;
-  color: #991b1b;
-}
+{% if from_page == 'files' %}
+  <a href="{{ url_for('all_files') }}">Back to all files</a>
+{% elif from_page == 'marked' %}
+  <a href="{{ url_for('marked_for_deletion') }}">Back to marked for deletion</a>
+{% else %}
+  <a href="{{ url_for('duplicates') }}">Back to duplicate groups</a>
+{% endif %}
