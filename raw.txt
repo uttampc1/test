@@ -1,4 +1,4 @@
-@app.post("/delete-marked/apply")
+@app.route("/delete-marked/apply", methods=["POST"])
 def apply_delete_marked():
     conn = get_db()
     rows = conn.execute("""
@@ -15,8 +15,8 @@ def apply_delete_marked():
 
     rows = [dict(r) for r in rows]
 
-    library_root = app.config["LIBRARY_ROOT"]
-    quarantine_root = app.config["QUARANTINE_ROOT"]
+    library_root = os.path.abspath(app.config["LIBRARY_ROOT"])
+    quarantine_root = os.path.abspath(app.config["QUARANTINE_ROOT"])
 
     moved = []
     skipped = []
@@ -31,24 +31,42 @@ def apply_delete_marked():
                 skipped.append((r, "File is canonical."))
                 continue
 
-            if not realpath or not os.path.exists(realpath):
+            if not realpath:
+                skipped.append((r, "No library_realpath recorded."))
+                continue
+
+            realpath_abs = os.path.abspath(realpath)
+
+            if not os.path.exists(realpath_abs):
                 skipped.append((r, "Source file is missing."))
                 continue
 
-            rel_path = os.path.relpath(realpath, library_root)
-            if rel_path.startswith(".."):
-                skipped.append((r, "File is outside library root."))
+            # Must be inside managed library root
+            try:
+                common = os.path.commonpath([library_root, realpath_abs])
+            except ValueError:
+                common = None
+
+            if common != library_root:
+                skipped.append((r, "File is outside managed library root."))
                 continue
 
+            # Must be writable to support actual move/delete workflow
+            if not os.access(realpath_abs, os.W_OK):
+                skipped.append((r, "Source file is not writable (possibly read-only media)."))
+                continue
+
+            rel_path = os.path.relpath(realpath_abs, library_root)
             target_path = os.path.join(quarantine_root, rel_path)
             target_dir = os.path.dirname(target_path)
+
             os.makedirs(target_dir, exist_ok=True)
 
             if os.path.exists(target_path):
                 skipped.append((r, "Quarantine target already exists."))
                 continue
 
-            shutil.move(realpath, target_path)
+            shutil.move(realpath_abs, target_path)
 
             deleted_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
 
@@ -75,57 +93,3 @@ def apply_delete_marked():
         skipped=skipped,
         failed=failed,
     )
-
-=====
-templates/delete_marked_result.html
-
-{% extends "base.html" %}
-
-{% block content %}
-  <h2>Delete plan result</h2>
-
-  <h3>Moved to quarantine</h3>
-  {% if moved %}
-    <ul>
-      {% for r, target in moved %}
-        <li>
-          <strong>{{ r.source_path|basename }}</strong><br>
-          {{ target }}
-        </li>
-      {% endfor %}
-    </ul>
-  {% else %}
-    <p>No files were moved.</p>
-  {% endif %}
-
-  <h3>Skipped</h3>
-  {% if skipped %}
-    <ul>
-      {% for r, reason in skipped %}
-        <li>
-          <strong>{{ r.source_path|basename }}</strong> — {{ reason }}
-        </li>
-      {% endfor %}
-    </ul>
-  {% else %}
-    <p>No files were skipped.</p>
-  {% endif %}
-
-  <h3>Failed</h3>
-  {% if failed %}
-    <ul>
-      {% for r, reason in failed %}
-        <li>
-          <strong>{{ r.source_path|basename }}</strong> — {{ reason }}
-        </li>
-      {% endfor %}
-    </ul>
-  {% else %}
-    <p>No failures.</p>
-  {% endif %}
-
-  <p>
-    <a href="{{ url_for('marked_for_deletion') }}">Back to marked for deletion</a>
-  </p>
-{% endblock %}
-=========
