@@ -1,139 +1,131 @@
-@app.route("/delete-marked/review")
-def review_delete_marked():
+@app.post("/delete-marked/apply")
+def apply_delete_marked():
     conn = get_db()
     rows = conn.execute("""
         SELECT
             id,
             source_path,
             library_realpath,
-            mime_type,
-            extension,
             is_canonical,
-            duplicate_of_file_id,
             marked_for_deletion
         FROM files
         WHERE marked_for_deletion = 1
         ORDER BY source_path
     """).fetchall()
-    conn.close()
 
     rows = [dict(r) for r in rows]
 
     library_root = app.config["LIBRARY_ROOT"]
     quarantine_root = app.config["QUARANTINE_ROOT"]
 
-    review_rows = []
+    moved = []
+    skipped = []
+    failed = []
 
     for r in rows:
-        warnings = []
+        file_id = r["id"]
         realpath = r.get("library_realpath")
 
-        r["preview_kind"] = preview_kind(r.get("mime_type"))
-        r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
+        try:
+            if r.get("is_canonical"):
+                skipped.append((r, "File is canonical."))
+                continue
 
-        if r.get("is_canonical"):
-            warnings.append("File is canonical and should not be deleted.")
+            if not realpath or not os.path.exists(realpath):
+                skipped.append((r, "Source file is missing."))
+                continue
 
-        if not realpath or not os.path.exists(realpath):
-            warnings.append("Source file is missing.")
+            rel_path = os.path.relpath(realpath, library_root)
+            if rel_path.startswith(".."):
+                skipped.append((r, "File is outside library root."))
+                continue
 
-        quarantine_path = None
+            target_path = os.path.join(quarantine_root, rel_path)
+            target_dir = os.path.dirname(target_path)
+            os.makedirs(target_dir, exist_ok=True)
 
-        if realpath:
-            try:
-                rel_path = os.path.relpath(realpath, library_root)
+            if os.path.exists(target_path):
+                skipped.append((r, "Quarantine target already exists."))
+                continue
 
-                # safety: reject paths escaping library root
-                if rel_path.startswith(".."):
-                    warnings.append("File is outside library root.")
-                else:
-                    quarantine_path = os.path.join(quarantine_root, rel_path)
-                    if os.path.exists(quarantine_path):
-                        warnings.append("Quarantine target already exists.")
-            except Exception as e:
-                warnings.append(f"Failed to compute quarantine path: {e}")
+            shutil.move(realpath, target_path)
 
-        r["computed_quarantine_path"] = quarantine_path
-        r["warnings"] = warnings
-        r["can_move"] = len(warnings) == 0
+            deleted_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
 
-        review_rows.append(r)
+            conn.execute("""
+                UPDATE files
+                SET
+                    quarantine_path = ?,
+                    deleted_at = ?,
+                    marked_for_deletion = 0
+                WHERE id = ?
+            """, (target_path, deleted_at, file_id))
 
-    return render_template("review_delete_marked.html", rows=review_rows)
+            moved.append((r, target_path))
 
-=======
-templates/review_delete_marked.html
+        except Exception as e:
+            failed.append((r, str(e)))
+
+    conn.commit()
+    conn.close()
+
+    return render_template(
+        "delete_marked_result.html",
+        moved=moved,
+        skipped=skipped,
+        failed=failed,
+    )
+
+=====
+templates/delete_marked_result.html
 
 {% extends "base.html" %}
 
 {% block content %}
-  <h2>Review delete plan</h2>
+  <h2>Delete plan result</h2>
 
-  {% if not rows %}
-    <p>No files are marked for deletion.</p>
-  {% else %}
-    <p>Review these files before applying deletion (move to quarantine).</p>
-
-    <div class="groups-grid">
-      {% for r in rows %}
-        <article class="group-card">
-          <div class="stack">
-            <div class="stack-card stack-front">
-              {% if r.preview_kind == 'image' %}
-                <img
-                  class="thumb-image"
-                  src="{{ url_for('media_file', file_id=r.id) }}"
-                  alt="{{ r.source_path|basename }}">
-              {% else %}
-                <div class="thumb placeholder">{{ r.preview_label }}</div>
-              {% endif %}
-            </div>
-          </div>
-
-          <div class="group-info">
-            <div class="group-title">{{ r.source_path|basename }}</div>
-            <div><strong>Original:</strong> {{ r.library_realpath }}</div>
-            <div><strong>Quarantine:</strong> {{ r.computed_quarantine_path or "N/A" }}</div>
-
-            {% if r.warnings %}
-              <div class="warning-list">
-                {% for w in r.warnings %}
-                  <div class="warning-item">{{ w }}</div>
-                {% endfor %}
-              </div>
-            {% else %}
-              <div class="ok-item">Ready to move</div>
-            {% endif %}
-          </div>
-        </article>
+  <h3>Moved to quarantine</h3>
+  {% if moved %}
+    <ul>
+      {% for r, target in moved %}
+        <li>
+          <strong>{{ r.source_path|basename }}</strong><br>
+          {{ target }}
+        </li>
       {% endfor %}
-    </div>
+    </ul>
+  {% else %}
+    <p>No files were moved.</p>
   {% endif %}
+
+  <h3>Skipped</h3>
+  {% if skipped %}
+    <ul>
+      {% for r, reason in skipped %}
+        <li>
+          <strong>{{ r.source_path|basename }}</strong> — {{ reason }}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No files were skipped.</p>
+  {% endif %}
+
+  <h3>Failed</h3>
+  {% if failed %}
+    <ul>
+      {% for r, reason in failed %}
+        <li>
+          <strong>{{ r.source_path|basename }}</strong> — {{ reason }}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No failures.</p>
+  {% endif %}
+
+  <p>
+    <a href="{{ url_for('marked_for_deletion') }}">Back to marked for deletion</a>
+  </p>
 {% endblock %}
-
-====
-.warning-list {
-  margin-top: 8px;
-}
-
-.warning-item {
-  color: #991b1b;
-  background: #fee2e2;
-  padding: 6px 8px;
-  border-radius: 6px;
-  margin-top: 6px;
-  font-size: 13px;
-}
-
-.ok-item {
-  margin-top: 8px;
-  color: #166534;
-  background: #dcfce7;
-  padding: 6px 8px;
-  border-radius: 6px;
-  font-size: 13px;
-}
-======
-
-
-
+=========
