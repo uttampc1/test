@@ -1,40 +1,127 @@
-    ext_labels = {
-        "txt": "TXT",
-        "md": "MD",
-        "rst": "RST",
-        "c": "C",
-        "h": "H",
-        "cpp": "CPP",
-        "cc": "CPP",
-        "cxx": "CXX",
-        "hpp": "HPP",
-        "py": "PY",
-        "js": "JS",
-        "ts": "TS",
-        "html": "HTML",
-        "css": "CSS",
-        "json": "JSON",
-        "xml": "XML",
-        "sh": "SH",
-        "yaml": "YAML",
-        "yml": "YAML",
-        "toml": "TOML",
-        "ini": "INI",
-        "log": "LOG",
-        "csv": "CSV",
-        "pdf": "PDF",
-    }
+@app.post("/mark-delete/<int:file_id>")
+def mark_delete(file_id):
+    from_page = request.form.get("from_page", "duplicates")
+    canonical_file_id = request.form.get("canonical_file_id")
 
-    if mime_type:
-        if mime_type.startswith("image/"):
-            return "IMAGE"
-        if mime_type == "application/pdf":
-            return "PDF"
-        if mime_type.startswith("video/"):
-            return "VIDEO"
-        if mime_type.startswith("audio/"):
-            return "AUDIO"
-        if mime_type.startswith("text/"):
-            return ext_labels.get(ext, "TEXT")
+    conn = get_db()
 
-    return ext_labels.get(ext, "FILE")
+    row = conn.execute("""
+        SELECT id, is_canonical
+        FROM files
+        WHERE id = ?
+    """, (file_id,)).fetchone()
+
+    if not row:
+        conn.close()
+        abort(404)
+
+    if row["is_canonical"]:
+        conn.close()
+        abort(400)
+
+    conn.execute("""
+        UPDATE files
+        SET marked_for_deletion = 1
+        WHERE id = ?
+    """, (file_id,))
+    conn.commit()
+    conn.close()
+
+    return redirect(url_for(
+        "duplicate_detail",
+        canonical_file_id=canonical_file_id,
+        from_page=from_page,
+    ))
+@app.post("/unmark-delete/<int:file_id>")
+def unmark_delete(file_id):
+    from_page = request.form.get("from_page", "duplicates")
+    canonical_file_id = request.form.get("canonical_file_id")
+
+    conn = get_db()
+
+    row = conn.execute("""
+        SELECT id
+        FROM files
+        WHERE id = ?
+    """, (file_id,)).fetchone()
+
+    if not row:
+        conn.close()
+        abort(404)
+
+    conn.execute("""
+        UPDATE files
+        SET marked_for_deletion = 0
+        WHERE id = ?
+    """, (file_id,))
+    conn.commit()
+    conn.close()
+
+    return redirect(url_for(
+        "duplicate_detail",
+        canonical_file_id=canonical_file_id,
+        from_page=from_page,
+    ))
+Step 3: ensure detail query selects the field
+In duplicate_detail queries, include:
+
+marked_for_deletion
+for:
+
+canonical
+duplicates
+Step 4: update duplicate row template
+In duplicate_detail.html, for each duplicate item, add a small action area.
+
+Example:
+
+<div class="file-actions">
+  {% if d.marked_for_deletion %}
+    <span class="status-badge status-delete">Marked for deletion</span>
+    <form method="post" action="{{ url_for('unmark_delete', file_id=d.id) }}">
+      <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
+      <input type="hidden" name="from_page" value="{{ from_page }}">
+      <button type="submit">Unmark</button>
+    </form>
+  {% else %}
+    <form method="post" action="{{ url_for('mark_delete', file_id=d.id) }}">
+      <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
+      <input type="hidden" name="from_page" value="{{ from_page }}">
+      <button type="submit">Mark for deletion</button>
+    </form>
+  {% endif %}
+</div>
+Use your actual duplicate loop variable name if not d.
+
+Step 5: optional canonical display
+For canonical row, just show:
+
+<div class="file-actions">
+  <span class="status-badge">Canonical</span>
+</div>
+No delete button yet.
+
+Step 6: CSS
+Add minimal styling:
+
+.file-actions {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #e5e7eb;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-delete {
+  background: #fee2e2;
+  color: #991b1b;
+}
