@@ -1,95 +1,101 @@
-@app.route("/delete-marked/apply", methods=["POST"])
-def apply_delete_marked():
+def deletion_eligibility(file_row, library_root):
+    """
+    Returns (can_mark_delete: bool, reason: str|None)
+    """
+    if file_row.get("is_canonical"):
+        return False, "Canonical file cannot be marked for deletion."
+
+    realpath = file_row.get("library_realpath")
+    if not realpath:
+        return False, "No library path recorded."
+
+    realpath_abs = os.path.abspath(realpath)
+    library_root_abs = os.path.abspath(library_root)
+
+    if not os.path.exists(realpath_abs):
+        return False, "Source file is missing."
+
+    try:
+        common = os.path.commonpath([library_root_abs, realpath_abs])
+    except ValueError:
+        common = None
+
+    if common != library_root_abs:
+        return False, "File is outside managed library root."
+
+    if not os.access(realpath_abs, os.W_OK):
+        return False, "Source file is not writable."
+
+    return True, None
+
+
+==
+canonical = dict(canonical)
+canonical["can_mark_delete"], canonical["delete_block_reason"] = deletion_eligibility(canonical, library_root)
+===
+duplicates = [dict(r) for r in duplicates]
+
+for d in duplicates:
+    d["preview_kind"] = preview_kind(d.get("mime_type"))
+    d["preview_label"] = preview_label(d.get("mime_type"), d.get("extension"))
+    d["can_mark_delete"], d["delete_block_reason"] = deletion_eligibility(d, library_root)
+===
+<div class="file-actions">
+  {% if d.marked_for_deletion %}
+    <span class="status-badge status-delete">Marked for deletion</span>
+    <form method="post" action="{{ url_for('unmark_delete', file_id=d.id) }}">
+      <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
+      <input type="hidden" name="from_page" value="{{ from_page }}">
+      <button type="submit">Unmark</button>
+    </form>
+  {% else %}
+    {% if d.can_mark_delete %}
+      <form method="post" action="{{ url_for('mark_delete', file_id=d.id) }}">
+        <input type="hidden" name="canonical_file_id" value="{{ canonical.id }}">
+        <input type="hidden" name="from_page" value="{{ from_page }}">
+        <button type="submit">Mark for deletion</button>
+      </form>
+    {% else %}
+      <span class="status-badge">{{ d.delete_block_reason }}</span>
+    {% endif %}
+  {% endif %}
+</div>
+==
+@app.post("/mark-delete/<int:file_id>")
+def mark_delete(file_id):
+    from_page = request.form.get("from_page", "duplicates")
+    canonical_file_id = request.form.get("canonical_file_id")
+
     conn = get_db()
-    rows = conn.execute("""
-        SELECT
-            id,
-            source_path,
-            library_realpath,
-            is_canonical,
-            marked_for_deletion
+
+    row = conn.execute("""
+        SELECT id, is_canonical, library_realpath
         FROM files
-        WHERE marked_for_deletion = 1
-        ORDER BY source_path
-    """).fetchall()
+        WHERE id = ?
+    """, (file_id,)).fetchone()
 
-    rows = [dict(r) for r in rows]
+    if not row:
+        conn.close()
+        abort(404)
 
-    library_root = os.path.abspath(app.config["LIBRARY_ROOT"])
-    quarantine_root = os.path.abspath(app.config["QUARANTINE_ROOT"])
+    row = dict(row)
+    can_mark, reason = deletion_eligibility(row, app.config["LIBRARY_ROOT"])
+    if not can_mark:
+        conn.close()
+        abort(400, description=reason)
 
-    moved = []
-    skipped = []
-    failed = []
-
-    for r in rows:
-        file_id = r["id"]
-        realpath = r.get("library_realpath")
-
-        try:
-            if r.get("is_canonical"):
-                skipped.append((r, "File is canonical."))
-                continue
-
-            if not realpath:
-                skipped.append((r, "No library_realpath recorded."))
-                continue
-
-            realpath_abs = os.path.abspath(realpath)
-
-            if not os.path.exists(realpath_abs):
-                skipped.append((r, "Source file is missing."))
-                continue
-
-            # Must be inside managed library root
-            try:
-                common = os.path.commonpath([library_root, realpath_abs])
-            except ValueError:
-                common = None
-
-            if common != library_root:
-                skipped.append((r, "File is outside managed library root."))
-                continue
-
-            # Must be writable to support actual move/delete workflow
-            if not os.access(realpath_abs, os.W_OK):
-                skipped.append((r, "Source file is not writable (possibly read-only media)."))
-                continue
-
-            rel_path = os.path.relpath(realpath_abs, library_root)
-            target_path = os.path.join(quarantine_root, rel_path)
-            target_dir = os.path.dirname(target_path)
-
-            os.makedirs(target_dir, exist_ok=True)
-
-            if os.path.exists(target_path):
-                skipped.append((r, "Quarantine target already exists."))
-                continue
-
-            shutil.move(realpath_abs, target_path)
-
-            deleted_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
-
-            conn.execute("""
-                UPDATE files
-                SET
-                    quarantine_path = ?,
-                    deleted_at = ?,
-                    marked_for_deletion = 0
-                WHERE id = ?
-            """, (target_path, deleted_at, file_id))
-
-            moved.append((r, target_path))
-
-        except Exception as e:
-            failed.append((r, str(e)))
-
+    conn.execute("""
+        UPDATE files
+        SET marked_for_deletion = 1
+        WHERE id = ?
+    """, (file_id,))
     conn.commit()
     conn.close()
 
-    return render_template(
-        "delete_marked_result.html",
-        moved=moved,
-        skipped=skipped,
-        failed=failed,
-    )
+    return redirect(url_for(
+        "duplicate_detail",
+        canonical_file_id=canonical_file_id,
+        from_page=from_page,
+    ))
+
+
