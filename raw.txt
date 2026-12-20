@@ -1,5 +1,5 @@
-@app.route("/marked-for-deletion")
-def marked_for_deletion():
+@app.route("/delete-marked/review")
+def review_delete_marked():
     conn = get_db()
     rows = conn.execute("""
         SELECT
@@ -8,7 +8,9 @@ def marked_for_deletion():
             library_realpath,
             mime_type,
             extension,
-            duplicate_of_file_id
+            is_canonical,
+            duplicate_of_file_id,
+            marked_for_deletion
         FROM files
         WHERE marked_for_deletion = 1
         ORDER BY source_path
@@ -16,61 +18,122 @@ def marked_for_deletion():
     conn.close()
 
     rows = [dict(r) for r in rows]
+
+    library_root = app.config["LIBRARY_ROOT"]
+    quarantine_root = app.config["QUARANTINE_ROOT"]
+
+    review_rows = []
+
     for r in rows:
+        warnings = []
+        realpath = r.get("library_realpath")
+
         r["preview_kind"] = preview_kind(r.get("mime_type"))
         r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
 
-    return render_template("marked_for_deletion.html", rows=rows)
-2) Template: templates/marked_for_deletion.html
+        if r.get("is_canonical"):
+            warnings.append("File is canonical and should not be deleted.")
+
+        if not realpath or not os.path.exists(realpath):
+            warnings.append("Source file is missing.")
+
+        quarantine_path = None
+
+        if realpath:
+            try:
+                rel_path = os.path.relpath(realpath, library_root)
+
+                # safety: reject paths escaping library root
+                if rel_path.startswith(".."):
+                    warnings.append("File is outside library root.")
+                else:
+                    quarantine_path = os.path.join(quarantine_root, rel_path)
+                    if os.path.exists(quarantine_path):
+                        warnings.append("Quarantine target already exists.")
+            except Exception as e:
+                warnings.append(f"Failed to compute quarantine path: {e}")
+
+        r["computed_quarantine_path"] = quarantine_path
+        r["warnings"] = warnings
+        r["can_move"] = len(warnings) == 0
+
+        review_rows.append(r)
+
+    return render_template("review_delete_marked.html", rows=review_rows)
+
+=======
+templates/review_delete_marked.html
+
 {% extends "base.html" %}
 
 {% block content %}
-<h2>Marked for deletion</h2>
+  <h2>Review delete plan</h2>
 
-{% if not rows %}
-  <p>No files are marked for deletion.</p>
-{% else %}
-  <div class="grid">
-    {% for r in rows %}
-      <article class="group-card">
-        <a class="group-link"
-           href="{{ url_for('duplicate_detail', canonical_file_id=r.duplicate_of_file_id, from_page='marked') }}">
+  {% if not rows %}
+    <p>No files are marked for deletion.</p>
+  {% else %}
+    <p>Review these files before applying deletion (move to quarantine).</p>
 
-          <div class="stack-card stack-front">
-            {% if r.preview_kind == 'image' %}
-              <img
-                class="thumb-image"
-                src="{{ url_for('media_file', file_id=r.id) }}"
-                alt="{{ r.source_path|basename }}">
-            {% else %}
-              <div class="thumb placeholder">{{ r.preview_label }}</div>
-            {% endif %}
+    <div class="groups-grid">
+      {% for r in rows %}
+        <article class="group-card">
+          <div class="stack">
+            <div class="stack-card stack-front">
+              {% if r.preview_kind == 'image' %}
+                <img
+                  class="thumb-image"
+                  src="{{ url_for('media_file', file_id=r.id) }}"
+                  alt="{{ r.source_path|basename }}">
+              {% else %}
+                <div class="thumb placeholder">{{ r.preview_label }}</div>
+              {% endif %}
+            </div>
           </div>
 
           <div class="group-info">
             <div class="group-title">{{ r.source_path|basename }}</div>
-          </div>
-        </a>
+            <div><strong>Original:</strong> {{ r.library_realpath }}</div>
+            <div><strong>Quarantine:</strong> {{ r.computed_quarantine_path or "N/A" }}</div>
 
-        <div class="file-actions">
-          <form method="post" action="{{ url_for('unmark_delete', file_id=r.id) }}">
-            <input type="hidden" name="canonical_file_id" value="{{ r.duplicate_of_file_id }}">
-            <input type="hidden" name="from_page" value="marked">
-            <button type="submit">Unmark</button>
-          </form>
-        </div>
-      </article>
-    {% endfor %}
-  </div>
-{% endif %}
+            {% if r.warnings %}
+              <div class="warning-list">
+                {% for w in r.warnings %}
+                  <div class="warning-item">{{ w }}</div>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="ok-item">Ready to move</div>
+            {% endif %}
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% endif %}
 {% endblock %}
 
-===
+====
+.warning-list {
+  margin-top: 8px;
+}
 
-{% if from_page == 'files' %}
-  <a href="{{ url_for('all_files') }}">Back to all files</a>
-{% elif from_page == 'marked' %}
-  <a href="{{ url_for('marked_for_deletion') }}">Back to marked for deletion</a>
-{% else %}
-  <a href="{{ url_for('duplicates') }}">Back to duplicate groups</a>
-{% endif %}
+.warning-item {
+  color: #991b1b;
+  background: #fee2e2;
+  padding: 6px 8px;
+  border-radius: 6px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.ok-item {
+  margin-top: 8px;
+  color: #166534;
+  background: #dcfce7;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+======
+
+
+
