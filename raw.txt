@@ -1,4 +1,11 @@
+backfill_hidden_flags.py
+#!/usr/bin/env python3
+
+import os
+import sqlite3
+import sys
 from pathlib import PurePath
+
 
 def detect_hidden_flags(path_str):
     p = PurePath(path_str)
@@ -11,10 +18,79 @@ def detect_hidden_flags(path_str):
     parent_parts = parts[:-1]
 
     is_hidden = int(filename.startswith('.') and filename not in ('.', '..'))
-
     is_in_hidden_dir = int(any(
         part.startswith('.') and part not in ('.', '..')
         for part in parent_parts
     ))
 
     return is_hidden, is_in_hidden_dir
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(f"Usage: {sys.argv[0]} /path/to/db.sqlite")
+        sys.exit(1)
+
+    db_path = sys.argv[1]
+
+    if not os.path.exists(db_path):
+        print(f"DB not found: {db_path}")
+        sys.exit(1)
+
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+
+    cur.execute("SELECT id, source_path, is_hidden, is_in_hidden_dir FROM files")
+    rows = cur.fetchall()
+
+    total = len(rows)
+    updated = 0
+    unchanged = 0
+
+    print(f"Loaded {total} rows")
+
+    batch = []
+    batch_size = 500
+
+    for i, row in enumerate(rows, start=1):
+        file_id = row["id"]
+        source_path = row["source_path"]
+
+        new_is_hidden, new_is_in_hidden_dir = detect_hidden_flags(source_path)
+        old_is_hidden = row["is_hidden"] if row["is_hidden"] is not None else 0
+        old_is_in_hidden_dir = row["is_in_hidden_dir"] if row["is_in_hidden_dir"] is not None else 0
+
+        if new_is_hidden != old_is_hidden or new_is_in_hidden_dir != old_is_in_hidden_dir:
+            batch.append((new_is_hidden, new_is_in_hidden_dir, file_id))
+            updated += 1
+        else:
+            unchanged += 1
+
+        if len(batch) >= batch_size:
+            cur.executemany("""
+                UPDATE files
+                SET is_hidden = ?, is_in_hidden_dir = ?
+                WHERE id = ?
+            """, batch)
+            conn.commit()
+            print(f"Processed {i}/{total} rows...")
+            batch.clear()
+
+    if batch:
+        cur.executemany("""
+            UPDATE files
+            SET is_hidden = ?, is_in_hidden_dir = ?
+            WHERE id = ?
+        """, batch)
+        conn.commit()
+
+    print("Done.")
+    print(f"Updated   : {updated}")
+    print(f"Unchanged : {unchanged}")
+
+    conn.close()
+
+
+if __name__ == "__main__":
+    main()
