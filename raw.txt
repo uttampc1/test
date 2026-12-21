@@ -1,45 +1,53 @@
-def get_media_type_stats(conn):
+def get_duplicate_size_stats(conn):
     """
-    Returns counts and total sizes for major media/document buckets,
-    excluding quarantined/deleted files.
+    Returns duplicate counts/sizes by media type, excluding quarantined/deleted files.
     """
-    active_filter = "COALESCE(status, 'active') NOT IN ('quarantined', 'deleted')"
+    duplicate_filter = """
+        is_canonical = 0
+        AND deleted_at IS NULL
+        AND (quarantine_path IS NULL OR quarantine_path = '')
+    """
 
     queries = {
+        "total": f"""
+            SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
+            FROM files
+            WHERE {duplicate_filter}
+        """,
         "images": f"""
             SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
             FROM files
-            WHERE {active_filter}
+            WHERE {duplicate_filter}
               AND mime_type LIKE 'image/%'
         """,
         "videos": f"""
             SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
             FROM files
-            WHERE {active_filter}
+            WHERE {duplicate_filter}
               AND mime_type LIKE 'video/%'
         """,
         "audio": f"""
             SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
             FROM files
-            WHERE {active_filter}
+            WHERE {duplicate_filter}
               AND mime_type LIKE 'audio/%'
         """,
         "pdfs": f"""
             SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
             FROM files
-            WHERE {active_filter}
+            WHERE {duplicate_filter}
               AND mime_type = 'application/pdf'
         """,
         "text": f"""
             SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
             FROM files
-            WHERE {active_filter}
+            WHERE {duplicate_filter}
               AND mime_type LIKE 'text/%'
         """,
         "others": f"""
             SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
             FROM files
-            WHERE {active_filter}
+            WHERE {duplicate_filter}
               AND (
                     mime_type IS NULL
                     OR mime_type = ''
@@ -64,49 +72,50 @@ def get_media_type_stats(conn):
 
     return stats
 
-===
-def human_size(num_bytes):
-    if num_bytes is None:
-        return "0 B"
 
-    num = float(num_bytes)
-    for unit in ["B", "KB", "MB", "GB", "TB"]:
-        if num < 1024.0:
-            return f"{num:.1f} {unit}"
-        num /= 1024.0
-    return f"{num:.1f} PB"
-===
-app.jinja_env.filters["human_size"] = human_size
-===
+    ==
+<h3>Duplicate Space Usage</h3>
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">All Duplicates</div>
+    <div class="stat-value">{{ duplicate_size_stats.total.count }}</div>
+    <div class="stat-sub">{{ duplicate_size_stats.total.total_size | human_size }}</div>
+  </div>
 
-  <h3>Library Composition</h3>
-  <div class="stats-grid">
-    <div class="stat-card">
-      <div class="stat-label">Images</div>
-      <div class="stat-value">{{ media_stats.images.count }}</div>
-      <div class="stat-sub">{{ media_stats.images.total_size | human_size }}</div>
-    </div>
+  <div class="stat-card">
+    <div class="stat-label">Duplicate Images</div>
+    <div class="stat-value">{{ duplicate_size_stats.images.count }}</div>
+    <div class="stat-sub">{{ duplicate_size_stats.images.total_size | human_size }}</div>
+  </div>
 
-    <div class="stat-card">
-      <div class="stat-label">Videos</div>
-      <div class="stat-value">{{ media_stats.videos.count }}</div>
-      <div class="stat-sub">{{ media_stats.videos.total_size | human_size }}</div>
-    </div>
+  <div class="stat-card">
+    <div class="stat-label">Duplicate Videos</div>
+    <div class="stat-value">{{ duplicate_size_stats.videos.count }}</div>
+    <div class="stat-sub">{{ duplicate_size_stats.videos.total_size | human_size }}</div>
+  </div>
 
-    <div class="stat-card">
-      <div class="stat-label">Audio</div>
-      <div class="stat-value">{{ media_stats.audio.count }}</div>
-      <div class="stat-sub">{{ media_stats.audio.total_size | human_size }}</div>
-    </div>
+  <div class="stat-card">
+    <div class="stat-label">Duplicate Audio</div>
+    <div class="stat-value">{{ duplicate_size_stats.audio.count }}</div>
+    <div class="stat-sub">{{ duplicate_size_stats.audio.total_size | human_size }}</div>
+  </div>
 
-    <div class="stat-card">
-      <div class="stat-label">PDFs</div>
-      <div class="stat-value">{{ media_stats.pdfs.count }}</div>
-      <div class="stat-sub">{{ media_stats.pdfs.total_size | human_size }}</div>
-    </div>
+  <div class="stat-card">
+    <div class="stat-label">Duplicate PDFs</div>
+    <div class="stat-value">{{ duplicate_size_stats.pdfs.count }}</div>
+    <div class="stat-sub">{{ duplicate_size_stats.pdfs.total_size | human_size }}</div>
+  </div>
 
-    <div class="stat-card">
-      <div class="stat-label">Text</div>
-      <div class="stat-value">{{ media_stats.text.count }}</div>
-      <div class="stat-sub">{{ media_stats.text.total_size | human_size }}</div>
-    </div>
+  <div class="stat-card">
+    <div class="stat-label">Duplicate Text</div>
+    <div class="stat-value">{{ duplicate_size_stats.text.count }}</div>
+    <div class="stat-sub">{{ duplicate_size_stats.text.total_size | human_size }}</div>
+  </div>
+
+  <div class="stat-card">
+    <div class="stat-label">Duplicate Others</div>
+    <div class="stat-value">{{ duplicate_size_stats.others.count }}</div>
+    <div class="stat-sub">{{ duplicate_size_stats.others.total_size | human_size }}</div>
+  </div>
+</div>
+    
