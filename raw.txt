@@ -1,234 +1,112 @@
-def get_current_file_path(file_row):
-    return file_row.get("library_realpath") or file_row.get("source_path")
-    
-def deletion_eligibility(file_row):
+def get_media_type_stats(conn):
     """
-    Returns (can_mark_delete: bool, reason: str | None)
+    Returns counts and total sizes for major media/document buckets,
+    excluding quarantined/deleted files.
     """
-    if file_row.get("is_canonical"):
-        return False, "Canonical file cannot be marked for deletion."
+    active_filter = "COALESCE(status, 'active') NOT IN ('quarantined', 'deleted')"
 
-    current_path = get_current_file_path(file_row)
-    if not current_path:
-        return False, "No file path recorded."
+    queries = {
+        "images": f"""
+            SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
+            FROM files
+            WHERE {active_filter}
+              AND mime_type LIKE 'image/%'
+        """,
+        "videos": f"""
+            SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
+            FROM files
+            WHERE {active_filter}
+              AND mime_type LIKE 'video/%'
+        """,
+        "audio": f"""
+            SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
+            FROM files
+            WHERE {active_filter}
+              AND mime_type LIKE 'audio/%'
+        """,
+        "pdfs": f"""
+            SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
+            FROM files
+            WHERE {active_filter}
+              AND mime_type = 'application/pdf'
+        """,
+        "text": f"""
+            SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
+            FROM files
+            WHERE {active_filter}
+              AND mime_type LIKE 'text/%'
+        """,
+        "others": f"""
+            SELECT COUNT(*) AS count, COALESCE(SUM(file_size), 0) AS total_size
+            FROM files
+            WHERE {active_filter}
+              AND (
+                    mime_type IS NULL
+                    OR mime_type = ''
+                    OR (
+                        mime_type NOT LIKE 'image/%'
+                        AND mime_type NOT LIKE 'video/%'
+                        AND mime_type NOT LIKE 'audio/%'
+                        AND mime_type NOT LIKE 'text/%'
+                        AND mime_type <> 'application/pdf'
+                    )
+                  )
+        """
+    }
 
-    current_path_abs = os.path.abspath(current_path)
+    stats = {}
+    for key, sql in queries.items():
+        row = conn.execute(sql).fetchone()
+        stats[key] = {
+            "count": row["count"],
+            "total_size": row["total_size"],
+        }
 
-    if not os.path.exists(current_path_abs):
-        return False, "Source file is missing."
+    return stats
 
-    parent_dir = os.path.dirname(current_path_abs) or "."
-    if not os.access(parent_dir, os.W_OK):
-        return False, "Permission: parent directory is not writable."
+===
+def human_size(num_bytes):
+    if num_bytes is None:
+        return "0 B"
 
-    if not os.access(current_path_abs, os.W_OK):
-        return False, "Permission: file is not writable."
+    num = float(num_bytes)
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if num < 1024.0:
+            return f"{num:.1f} {unit}"
+        num /= 1024.0
+    return f"{num:.1f} PB"
+===
+app.jinja_env.filters["human_size"] = human_size
+===
 
-    return True, None  
-#---
-def compute_quarantine_path(current_path, quarantine_root):
-    """
-    Build a quarantine destination for any current file path.
+  <h3>Library Composition</h3>
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">Images</div>
+      <div class="stat-value">{{ media_stats.images.count }}</div>
+      <div class="stat-sub">{{ media_stats.images.total_size | human_size }}</div>
+    </div>
 
-    Rules:
-    - works for absolute or relative current_path
-    - preserves source path structure underneath quarantine_root
-    - avoids collisions with _v2, _v3, ...
-    - returns the exact final path to use
+    <div class="stat-card">
+      <div class="stat-label">Videos</div>
+      <div class="stat-value">{{ media_stats.videos.count }}</div>
+      <div class="stat-sub">{{ media_stats.videos.total_size | human_size }}</div>
+    </div>
 
-    Examples:
-      /tmp/a.jpg      -> <quarantine_root>/tmp/a.jpg
-      /home/u/x.png   -> <quarantine_root>/home/u/x.png
-      ./dir/f.txt     -> <quarantine_root>/dir/f.txt
-      ../dir/f.txt    -> <quarantine_root>/__parent__/dir/f.txt
-    """
-    if not current_path:
-        raise ValueError("current_path is required")
-    if not quarantine_root:
-        raise ValueError("quarantine_root is required")
+    <div class="stat-card">
+      <div class="stat-label">Audio</div>
+      <div class="stat-value">{{ media_stats.audio.count }}</div>
+      <div class="stat-sub">{{ media_stats.audio.total_size | human_size }}</div>
+    </div>
 
-    current_path = os.path.normpath(current_path)
-    quarantine_root = os.path.abspath(quarantine_root)
+    <div class="stat-card">
+      <div class="stat-label">PDFs</div>
+      <div class="stat-value">{{ media_stats.pdfs.count }}</div>
+      <div class="stat-sub">{{ media_stats.pdfs.total_size | human_size }}</div>
+    </div>
 
-    if os.path.isabs(current_path):
-        rel_path = current_path.lstrip(os.sep)
-    else:
-        parts = []
-        for part in current_path.split(os.sep):
-            if part in ("", "."):
-                continue
-            if part == "..":
-                parts.append("__parent__")
-            else:
-                parts.append(part)
-        rel_path = os.path.join(*parts) if parts else "unnamed"
-
-    candidate = os.path.join(quarantine_root, rel_path)
-    return make_unique_path(candidate)
-
-
-def make_unique_path(path):
-    """
-    If path exists, generate:
-      file.jpg
-      file_v2.jpg
-      file_v3.jpg
-      ...
-    """
-    if not os.path.exists(path):
-        return path
-
-    directory = os.path.dirname(path)
-    filename = os.path.basename(path)
-    stem, ext = os.path.splitext(filename)
-
-    version = 2
-    while True:
-        candidate = os.path.join(directory, f"{stem}_v{version}{ext}")
-        if not os.path.exists(candidate):
-            return candidate
-        version += 1
-
-@app.route("/delete-marked/review")
-def review_delete_marked():
-    conn = get_db()
-    rows = conn.execute("""
-        SELECT
-            id,
-            source_path,
-            library_realpath,
-            mime_type,
-            extension,
-            is_canonical,
-            duplicate_of_file_id,
-            marked_for_deletion
-        FROM files
-        WHERE marked_for_deletion = 1
-        ORDER BY source_path
-    """).fetchall()
-    conn.close()
-
-    rows = [dict(r) for r in rows]
-    quarantine_root = app.config["QUARANTINE_ROOT"]
-
-    review_rows = []
-
-    for r in rows:
-        warnings = []
-
-        current_path = get_current_file_path(r)
-        r["preview_kind"] = preview_kind(r.get("mime_type"))
-        r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
-
-        if r.get("is_canonical"):
-            warnings.append("File is canonical and should not be deleted.")
-
-        if not current_path:
-            warnings.append("No file path recorded.")
-        else:
-            current_path = os.path.abspath(current_path)
-
-            if not os.path.exists(current_path):
-                warnings.append("Source file is missing.")
-            else:
-                parent_dir = os.path.dirname(current_path) or "."
-                if not os.access(parent_dir, os.W_OK):
-                    warnings.append("Permission: parent directory is not writable.")
-
-        quarantine_path = None
-
-        if current_path and not warnings:
-            try:
-                quarantine_path = compute_quarantine_path(current_path, quarantine_root)
-            except Exception as e:
-                warnings.append(f"Failed to compute quarantine path: {e}")
-
-        r["current_path"] = current_path
-        r["computed_quarantine_path"] = quarantine_path
-        r["warnings"] = warnings
-        r["can_move"] = len(warnings) == 0
-
-        review_rows.append(r)
-
-    return render_template("review_delete_marked.html", rows=review_rows)
-    ==
-@app.route("/delete-marked/apply", methods=["POST"])
-def apply_delete_marked():
-    conn = get_db()
-    rows = conn.execute("""
-        SELECT
-            id,
-            source_path,
-            library_realpath,
-            is_canonical,
-            marked_for_deletion
-        FROM files
-        WHERE marked_for_deletion = 1
-        ORDER BY source_path
-    """).fetchall()
-
-    rows = [dict(r) for r in rows]
-
-    quarantine_root = os.path.abspath(app.config["QUARANTINE_ROOT"])
-
-    moved = []
-    skipped = []
-    failed = []
-
-    for r in rows:
-        file_id = r["id"]
-        current_path = get_current_file_path(r)
-        try:
-            if r.get("is_canonical"):
-                skipped.append((r, "File is canonical."))
-                continue
-
-            if not current_path:
-                skipped.append((r, "No file path recorded."))
-                continue
-
-            current_path_abs = os.path.abspath(current_path)
-
-            if not os.path.exists(current_path_abs):
-                skipped.append((r, "Source file is missing."))
-                continue
-
-            parent_dir = os.path.dirname(current_path_abs) or "."
-            if not os.access(parent_dir, os.W_OK):
-                skipped.append((r, "Parent directory is not writable."))
-                continue
-
-            target_path = compute_quarantine_path(current_path_abs, quarantine_root)
-            target_dir = os.path.dirname(target_path)
-
-            os.makedirs(target_dir, exist_ok=True)
-
-            shutil.move(current_path_abs, target_path)
-
-            deleted_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
-
-            conn.execute("""
-                UPDATE files
-                SET
-                    quarantine_path = ?,
-                    deleted_at = ?,
-                    marked_for_deletion = 0,
-                    status = 'quarantined'
-                WHERE id = ?
-            """, (target_path, deleted_at, file_id))
-
-            moved.append((r, target_path))
-
-        except Exception as e:
-            failed.append((r, str(e)))
-
-    conn.commit()
-    conn.close()
-
-    return render_template(
-        "delete_marked_result.html",
-        moved=moved,
-        skipped=skipped,
-        failed=failed,
-    )
-
+    <div class="stat-card">
+      <div class="stat-label">Text</div>
+      <div class="stat-value">{{ media_stats.text.count }}</div>
+      <div class="stat-sub">{{ media_stats.text.total_size | human_size }}</div>
+    </div>
