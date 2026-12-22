@@ -1,51 +1,93 @@
-SELECT
-    COUNT(*) AS total_canonical_count,
-    COALESCE(SUM(file_size), 0) AS total_canonical_size,
-
-    SUM(CASE WHEN mime_type LIKE 'image/%' THEN 1 ELSE 0 END) AS canonical_images_count,
-    COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS canonical_images_size,
-
-    SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS canonical_videos_count,
-    COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS canonical_videos_size,
-
-    SUM(CASE WHEN mime_type LIKE 'audio/%' THEN 1 ELSE 0 END) AS canonical_audio_count,
-    COALESCE(SUM(CASE WHEN mime_type LIKE 'audio/%' THEN file_size ELSE 0 END), 0) AS canonical_audio_size,
-
-    SUM(CASE WHEN mime_type = 'application/pdf' THEN 1 ELSE 0 END) AS canonical_pdfs_count,
-    COALESCE(SUM(CASE WHEN mime_type = 'application/pdf' THEN file_size ELSE 0 END), 0) AS canonical_pdfs_size,
-
-    SUM(CASE WHEN mime_type LIKE 'text/%' THEN 1 ELSE 0 END) AS canonical_texts_count,
-    COALESCE(SUM(CASE WHEN mime_type LIKE 'text/%' THEN file_size ELSE 0 END), 0) AS canonical_texts_size,
-
-    SUM(
-        CASE
-            WHEN mime_type IS NULL
-                 OR TRIM(mime_type) = ''
-                 OR (
-                     mime_type NOT LIKE 'image/%'
-                     AND mime_type NOT LIKE 'video/%'
-                     AND mime_type NOT LIKE 'audio/%'
-                     AND mime_type <> 'application/pdf'
-                     AND mime_type NOT LIKE 'text/%'
-                 )
-            THEN 1 ELSE 0
-        END
-    ) AS canonical_others_count,
-    COALESCE(SUM(
-        CASE
-            WHEN mime_type IS NULL
-                 OR TRIM(mime_type) = ''
-                 OR (
-                     mime_type NOT LIKE 'image/%'
-                     AND mime_type NOT LIKE 'video/%'
-                     AND mime_type NOT LIKE 'audio/%'
-                     AND mime_type <> 'application/pdf'
-                     AND mime_type NOT LIKE 'text/%'
-                 )
-            THEN file_size ELSE 0
-        END
-    ), 0) AS canonical_others_size
+SELECT COUNT(*) AS null_or_blank_mime_canonical
 FROM files
 WHERE deleted_at IS NULL
   AND quarantine_path IS NULL
   AND is_canonical = 1
+  AND (mime_type IS NULL OR TRIM(mime_type) = '');
+  ==
+
+  def get_dashboard_row2_stats(conn):
+    row = conn.execute("""
+        SELECT
+            COUNT(*) AS total_canonical_count,
+            COALESCE(SUM(file_size), 0) AS total_canonical_size,
+
+            SUM(CASE WHEN mime_type LIKE 'image/%' THEN 1 ELSE 0 END) AS canonical_images_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS canonical_images_size,
+
+            SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS canonical_videos_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS canonical_videos_size,
+
+            SUM(CASE WHEN mime_type LIKE 'audio/%' THEN 1 ELSE 0 END) AS canonical_audio_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'audio/%' THEN file_size ELSE 0 END), 0) AS canonical_audio_size,
+
+            SUM(CASE WHEN mime_type = 'application/pdf' THEN 1 ELSE 0 END) AS canonical_pdfs_count,
+            COALESCE(SUM(CASE WHEN mime_type = 'application/pdf' THEN file_size ELSE 0 END), 0) AS canonical_pdfs_size,
+
+            SUM(CASE WHEN mime_type LIKE 'text/%' THEN 1 ELSE 0 END) AS canonical_texts_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'text/%' THEN file_size ELSE 0 END), 0) AS canonical_texts_size,
+
+            SUM(
+                CASE
+                    WHEN mime_type IS NULL
+                         OR TRIM(mime_type) = ''
+                         OR (
+                             mime_type NOT LIKE 'image/%'
+                             AND mime_type NOT LIKE 'video/%'
+                             AND mime_type NOT LIKE 'audio/%'
+                             AND mime_type <> 'application/pdf'
+                             AND mime_type NOT LIKE 'text/%'
+                         )
+                    THEN 1 ELSE 0
+                END
+            ) AS canonical_others_count,
+            COALESCE(SUM(
+                CASE
+                    WHEN mime_type IS NULL
+                         OR TRIM(mime_type) = ''
+                         OR (
+                             mime_type NOT LIKE 'image/%'
+                             AND mime_type NOT LIKE 'video/%'
+                             AND mime_type NOT LIKE 'audio/%'
+                             AND mime_type <> 'application/pdf'
+                             AND mime_type NOT LIKE 'text/%'
+                         )
+                    THEN file_size ELSE 0
+                END
+            ), 0) AS canonical_others_size
+        FROM files
+        WHERE deleted_at IS NULL
+          AND quarantine_path IS NULL
+          AND is_canonical = 1
+    """).fetchone()
+
+    return {
+        "total_canonical": {
+            "count": row["total_canonical_count"],
+            "size": row["total_canonical_size"],
+        },
+        "canonical_images": {
+            "count": row["canonical_images_count"],
+            "size": row["canonical_images_size"],
+        },
+        "canonical_videos": {
+            "count": row["canonical_videos_count"],
+            "size": row["canonical_videos_size"],
+        },
+        "canonical_audio": {
+            "count": row["canonical_audio_count"],
+            "size": row["canonical_audio_size"],
+        },
+        "canonical_pdfs": {
+            "count": row["canonical_pdfs_count"],
+            "size": row["canonical_pdfs_size"],
+        },
+        "canonical_texts": {
+            "count": row["canonical_texts_count"],
+            "size": row["canonical_texts_size"],
+        },
+        "canonical_others": {
+            "count": row["canonical_others_count"],
+            "size": row["canonical_others_size"],
+        },
+    }
