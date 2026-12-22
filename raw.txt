@@ -1,436 +1,72 @@
-@app.post("/files/<int:file_id>/mark-for-copy")
-def mark_for_copy(file_id):
-    conn = get_db()
+templates/_group_grid.html
+{% if not items %}
+  <p>{{ empty_message }}</p>
+{% else %}
+  <div class="groups-grid">
+    {% for g in items %}
+      <a class="group-link" href="{{ url_for('duplicate_detail', canonical_file_id=g.canonical_file_id, from_page=from_page) }}">
+        <article class="group-card">
+          <div class="stack">
+            {% if g.duplicate_count > 0 %}
+              <div class="stack-card stack-back stack-back-2"></div>
+              <div class="stack-card stack-back stack-back-1"></div>
+            {% endif %}
 
-    row = conn.execute("""
-        SELECT id, is_canonical, marked_for_copy, deleted_at, quarantine_path, path
-        FROM files
-        WHERE id = ?
-    """, (file_id,)).fetchone()
+            <div class="stack-card stack-front">
+              {% if g.preview_kind == 'image' %}
+                <img
+                  class="thumb-image"
+                  src="{{ url_for('media_file', file_id=g.canonical_file_id) }}"
+                  alt="{{ g.canonical_path|basename if g.canonical_path else '' }}"
+                >
+              {% elif g.preview_kind == 'pdf' %}
+                <div class="thumb placeholder">{{ g.preview_label or 'PDF' }}</div>
+              {% elif g.preview_kind == 'text' %}
+                <div class="thumb placeholder">{{ g.preview_label }}</div>
+              {% elif g.preview_kind == 'video' %}
+                <div class="thumb placeholder">VIDEO</div>
+              {% elif g.preview_kind == 'audio' %}
+                <div class="thumb placeholder">AUDIO</div>
+              {% else %}
+                <div class="thumb placeholder">{{ g.preview_label }}</div>
+              {% endif %}
+            </div>
 
-    if not row:
-        conn.close()
-        flash("File not found.", "error")
-        return redirect(request.referrer or url_for("dashboard"))
+            {% if g.duplicate_count > 0 %}
+              <div class="count-badge">+{{ g.duplicate_count }}</div>
+            {% endif %}
+          </div>
 
-    if not row["is_canonical"]:
-        conn.close()
-        flash("Only canonical files can be marked for copy.", "error")
-        return redirect(request.referrer or url_for("dashboard"))
-
-    if row["deleted_at"] is not None:
-        conn.close()
-        flash("Deleted/quarantined files cannot be marked for copy.", "error")
-        return redirect(request.referrer or url_for("dashboard"))
-
-    conn.execute("""
-        UPDATE files
-        SET marked_for_copy = 1
-        WHERE id = ?
-    """, (file_id,))
-    conn.commit()
-    conn.close()
-
-    flash("File marked for copy.", "success")
-    return redirect(request.referrer or url_for("dashboard"))
-@app.post("/files/<int:file_id>/unmark-for-copy")
-def unmark_for_copy(file_id):
-    conn = get_db()
-
-    conn.execute("""
-        UPDATE files
-        SET marked_for_copy = 0
-        WHERE id = ?
-    """, (file_id,))
-    conn.commit()
-    conn.close()
-
-    flash("File unmarked for copy.", "success")
-    return redirect(request.referrer or url_for("dashboard"))
-3. Review route: /copy-marked/
-This is the page to review all currently marked canonical files before applying copy.
-
-@app.get("/copy-marked/")
-def copy_marked_review():
-    conn = get_db()
-
-    files = conn.execute("""
-        SELECT
-            id,
-            path,
-            file_size,
-            mime_type,
-            sha256,
-            is_canonical
-        FROM files
-        WHERE marked_for_copy = 1
-          AND is_canonical = 1
-          AND deleted_at IS NULL
-        ORDER BY path
-    """).fetchall()
-
-    total_files = len(files)
-    total_size = sum((row["file_size"] or 0) for row in files)
-
-    conn.close()
-
-    return render_template(
-        "copy_marked_review.html",
-        files=files,
-        total_files=total_files,
-        total_size=total_size,
-    )
-4. Apply route: /copy-marked/apply
-You said your destination naming and layout are already defined. So this route should call your existing helper that computes the fixed library destination path.
-
-I’ll use a placeholder helper name:
-
-build_library_destination_path(destination_root, row)
-You should replace that with your actual path builder.
-
-Also I assume you already have an existing hash helper, e.g.:
-
-calculate_sha256(path)
-import os
-import shutil
-
-@app.post("/copy-marked/apply")
-def copy_marked_apply():
-    destination_root = (request.form.get("destination_root") or "").strip()
-
-    if not destination_root:
-        flash("Destination root is required.", "error")
-        return redirect(url_for("copy_marked_review"))
-
-    destination_root = os.path.abspath(destination_root)
-
-    conn = get_db()
-
-    rows = conn.execute("""
-        SELECT
-            id,
-            path,
-            file_size,
-            mime_type,
-            sha256,
-            is_canonical
-        FROM files
-        WHERE marked_for_copy = 1
-          AND is_canonical = 1
-          AND deleted_at IS NULL
-        ORDER BY path
-    """).fetchall()
-
-    results = []
-    copied_count = 0
-    skipped_count = 0
-    collision_count = 0
-    failed_count = 0
-
-    for row in rows:
-        file_id = row["id"]
-        source_path = row["path"]
-        source_sha = row["sha256"]
-
-        try:
-            if not source_path or not os.path.exists(source_path):
-                results.append({
-                    "file_id": file_id,
-                    "source_path": source_path,
-                    "dest_path": None,
-                    "status": "missing",
-                    "reason": "Source file missing",
-                })
-                failed_count += 1
-                continue
-
-            # Replace this with your actual deterministic library path builder
-            dest_path = build_library_destination_path(destination_root, row)
-
-            dest_dir = os.path.dirname(dest_path)
-            os.makedirs(dest_dir, exist_ok=True)
-
-            if os.path.exists(dest_path):
-                dest_sha = calculate_sha256(dest_path)
-
-                if source_sha and dest_sha == source_sha:
-                    results.append({
-                        "file_id": file_id,
-                        "source_path": source_path,
-                        "dest_path": dest_path,
-                        "status": "skipped",
-                        "reason": "Destination already exists with same SHA256",
-                    })
-                    skipped_count += 1
-
-                    conn.execute("""
-                        UPDATE files
-                        SET marked_for_copy = 0
-                        WHERE id = ?
-                    """, (file_id,))
-                    continue
-                else:
-                    results.append({
-                        "file_id": file_id,
-                        "source_path": source_path,
-                        "dest_path": dest_path,
-                        "status": "collision",
-                        "reason": "Destination exists with different content",
-                    })
-                    collision_count += 1
-                    continue
-
-            shutil.copy2(source_path, dest_path)
-
-            copied_sha = calculate_sha256(dest_path)
-            if source_sha and copied_sha != source_sha:
-                try:
-                    os.remove(dest_path)
-                except Exception:
-                    pass
-
-                results.append({
-                    "file_id": file_id,
-                    "source_path": source_path,
-                    "dest_path": dest_path,
-                    "status": "failed",
-                    "reason": "SHA256 mismatch after copy",
-                })
-                failed_count += 1
-                continue
-
-            conn.execute("""
-                UPDATE files
-                SET marked_for_copy = 0
-                WHERE id = ?
-            """, (file_id,))
-
-            results.append({
-                "file_id": file_id,
-                "source_path": source_path,
-                "dest_path": dest_path,
-                "status": "copied",
-                "reason": "Copied successfully",
-            })
-            copied_count += 1
-
-        except Exception as e:
-            results.append({
-                "file_id": file_id,
-                "source_path": source_path,
-                "dest_path": None,
-                "status": "failed",
-                "reason": str(e),
-            })
-            failed_count += 1
-
-    conn.commit()
-    conn.close()
-
-    return render_template(
-        "copy_marked_results.html",
-        destination_root=destination_root,
-        results=results,
-        copied_count=copied_count,
-        skipped_count=skipped_count,
-        collision_count=collision_count,
-        failed_count=failed_count,
-        total_count=len(rows),
-    )
-5. Placeholder path builder
-Since you already have naming rules, you likely already have or plan a function for this.
-
-Something like:
-
-def build_library_destination_path(destination_root, row):
-    """
-    Return deterministic destination path for this canonical file.
-    Must use your existing scheme:
-    year/month/date/hh/mm/ss/existingname/shortsha/ext etc.
-    """
-    bucket = get_library_bucket(row["mime_type"])
-
-    filename = build_unique_library_filename(row)  # your existing helper
-    return os.path.join(destination_root, "library", bucket, filename)
-If your structure also uses subdirectories by year/month, build that here.
-
-Important point:
-
-this function must return the same path every time for the same file
-6. Review template: templates/copy_marked_review.html
-{% extends "base.html" %}
-
-{% block content %}
-<section>
-  <h2>Marked for Copy</h2>
-
-  <p>
-    <strong>Total files:</strong> {{ total_files }}<br>
-    <strong>Total size:</strong> {{ total_size | human_size }}
-  </p>
-
-  {% if files %}
-    <form method="post" action="{{ url_for('copy_marked_apply') }}" style="margin-bottom: 1.5rem;">
-      <div>
-        <label for="destination_root"><strong>Destination root</strong></label><br>
-        <input
-          type="text"
-          id="destination_root"
-          name="destination_root"
-          placeholder="/media/usb5tb/homecloud"
-          style="width: 100%; max-width: 700px;"
-          required
-        >
-      </div>
-
-      <div style="margin-top: 1rem;">
-        <button type="submit">Apply Copy</button>
-      </div>
-    </form>
-
-    <table>
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>Path</th>
-          <th>Type</th>
-          <th>Size</th>
-          <th>Action</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for file in files %}
-          <tr>
-            <td>{{ file.id }}</td>
-            <td style="word-break: break-all;">{{ file.path }}</td>
-            <td>{{ file.mime_type or "unknown" }}</td>
-            <td>{{ file.file_size | human_size }}</td>
-            <td>
-              <form method="post" action="{{ url_for('unmark_for_copy', file_id=file.id) }}">
-                <button type="submit">Unmark</button>
-              </form>
-            </td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  {% else %}
-    <p>No files are currently marked for copy.</p>
-  {% endif %}
-</section>
-{% endblock %}
-7. Results template: templates/copy_marked_results.html
-{% extends "base.html" %}
-
-{% block content %}
-<section>
-  <h2>Copy Results</h2>
-
-  <p><strong>Destination root:</strong> {{ destination_root }}</p>
-
-  <ul>
-    <li><strong>Total selected:</strong> {{ total_count }}</li>
-    <li><strong>Copied:</strong> {{ copied_count }}</li>
-    <li><strong>Skipped (already present):</strong> {{ skipped_count }}</li>
-    <li><strong>Collisions:</strong> {{ collision_count }}</li>
-    <li><strong>Failed:</strong> {{ failed_count }}</li>
-  </ul>
-
-  {% if results %}
-    <table>
-      <thead>
-        <tr>
-          <th>Status</th>
-          <th>Source</th>
-          <th>Destination</th>
-          <th>Reason</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for item in results %}
-          <tr>
-            <td>{{ item.status }}</td>
-            <td style="word-break: break-all;">{{ item.source_path }}</td>
-            <td style="word-break: break-all;">{{ item.dest_path or "-" }}</td>
-            <td>{{ item.reason }}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  {% endif %}
-
-  <p style="margin-top: 1rem;">
-    <a href="{{ url_for('copy_marked_review') }}">Back to marked files</a>
-  </p>
-</section>
-{% endblock %}
-8. Link/button to review page
-Somewhere in dashboard/nav:
-
-<a href="{{ url_for('copy_marked_review') }}">Marked for Copy</a>
-If you want a dashboard count too, query:
-
-SELECT COUNT(*) FROM files WHERE marked_for_copy = 1 AND is_canonical = 1 AND deleted_at IS NULL
-9. Button snippet for file rows
-Wherever you list files:
-
-{% if file.is_canonical and not file.deleted_at %}
-  {% if file.marked_for_copy %}
-    <form method="post" action="{{ url_for('unmark_for_copy', file_id=file.id) }}">
-      <button type="submit">Unmark Copy</button>
-    </form>
-  {% else %}
-    <form method="post" action="{{ url_for('mark_for_copy', file_id=file.id) }}">
-      <button type="submit">Mark for Copy</button>
-    </form>
-  {% endif %}
+          {% if show_status %}
+            <div class="group-meta">
+              <div class="status-row">
+                {% if g.duplicate_count > 0 %}
+                  <span class="status-badge status-new">{{ g.duplicate_count }} duplicates</span>
+                {% else %}
+                  <span class="status-badge">single copy</span>
+                {% endif %}
+              </div>
+            </div>
+          {% endif %}
+        </article>
+      </a>
+    {% endfor %}
+  </div>
 {% endif %}
-Make sure your query includes marked_for_copy.
+===
+{% extends "base.html" %}
 
-10. One small improvement I recommend
-In the apply route, if a file succeeds or is already present with same hash, unmark it.
+{% block content %}
+<section>
+  <h2>All Files</h2>
 
-If it fails or collides:
-
-leave it marked
-That makes review easier.
-
-Right now the code does exactly that for:
-
-copied
-skipped same hash
-and leaves marked for:
-
-collision
-failed
-That is the behavior I’d keep.
-
-If you want, next I can give you a very small build_library_destination_path() skeleton matching your library/images|videos|audio|documents|others layout.
-
-GPT54
-
-
-
-
-
-in init_db I see 3 fields for this flow,
-copied_at, copy_error and marked_for_copy. Is this good? Briefly.
-
-
-
-
-AI
-Yes, that’s reasonable for v1.
-
-marked_for_copy — yes, definitely useful
-copied_at — fine if you want a lightweight “was copied successfully at least once” signal
-copy_error — fine for last error message / last failure reason
-Briefly: this is a good minimal set if you want a little operational memory without storing library paths.
-
-One caveat:
-
-if the same file is copied multiple times to different roots, copied_at only tells you “copied sometime,” not where
-copy_error is best treated as “last copy error,” not full history
-So: yes, good enough for now.
-
-GPT54
+  {% with
+    items=rows,
+    from_page='files',
+    empty_message='No canonical files found.',
+    show_status=True
+  %}
+    {% include "_group_grid.html" %}
+  {% endwith %}
+</section>
+{% endblock %}
