@@ -1,379 +1,100 @@
-def get_dashboard_row3_stats(conn):
-    row = conn.execute("""
-        SELECT
-            COUNT(*) AS total_duplicates_count,
-            COALESCE(SUM(file_size), 0) AS total_duplicates_size,
+def get_filtered_rows(conn, file_type, media_type=None):
+    base_where = ""
+    duplicate_count_expr = "0 AS duplicate_count"
+    join_sql = ""
 
-            SUM(CASE WHEN mime_type LIKE 'image/%' THEN 1 ELSE 0 END) AS duplicate_images_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS duplicate_images_size,
-
-            SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS duplicate_videos_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS duplicate_videos_size,
-
-            SUM(CASE WHEN mime_type LIKE 'audio/%' THEN 1 ELSE 0 END) AS duplicate_audio_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'audio/%' THEN file_size ELSE 0 END), 0) AS duplicate_audio_size,
-
-            SUM(CASE WHEN mime_type = 'application/pdf' THEN 1 ELSE 0 END) AS duplicate_pdfs_count,
-            COALESCE(SUM(CASE WHEN mime_type = 'application/pdf' THEN file_size ELSE 0 END), 0) AS duplicate_pdfs_size,
-
-            SUM(CASE WHEN mime_type LIKE 'text/%' THEN 1 ELSE 0 END) AS duplicate_texts_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'text/%' THEN file_size ELSE 0 END), 0) AS duplicate_texts_size,
-
-            SUM(
-                CASE
-                    WHEN mime_type IS NULL
-                         OR TRIM(mime_type) = ''
-                         OR (
-                             mime_type NOT LIKE 'image/%'
-                             AND mime_type NOT LIKE 'video/%'
-                             AND mime_type NOT LIKE 'audio/%'
-                             AND mime_type <> 'application/pdf'
-                             AND mime_type NOT LIKE 'text/%'
-                         )
-                    THEN 1 ELSE 0
-                END
-            ) AS duplicate_others_count,
-            COALESCE(SUM(
-                CASE
-                    WHEN mime_type IS NULL
-                         OR TRIM(mime_type) = ''
-                         OR (
-                             mime_type NOT LIKE 'image/%'
-                             AND mime_type NOT LIKE 'video/%'
-                             AND mime_type NOT LIKE 'audio/%'
-                             AND mime_type <> 'application/pdf'
-                             AND mime_type NOT LIKE 'text/%'
-                         )
-                    THEN file_size ELSE 0
-                END
-            ), 0) AS duplicate_others_size
-        FROM files
-        WHERE deleted_at IS NULL
-          AND quarantine_path IS NULL
-          AND is_duplicate = 1
-    """).fetchone()
-
-    return {
-        "total_duplicates": {
-            "count": row["total_duplicates_count"],
-            "size": row["total_duplicates_size"],
-        },
-        "duplicate_images": {
-            "count": row["duplicate_images_count"],
-            "size": row["duplicate_images_size"],
-        },
-        "duplicate_videos": {
-            "count": row["duplicate_videos_count"],
-            "size": row["duplicate_videos_size"],
-        },
-        "duplicate_audio": {
-            "count": row["duplicate_audio_count"],
-            "size": row["duplicate_audio_size"],
-        },
-        "duplicate_pdfs": {
-            "count": row["duplicate_pdfs_count"],
-            "size": row["duplicate_pdfs_size"],
-        },
-        "duplicate_texts": {
-            "count": row["duplicate_texts_count"],
-            "size": row["duplicate_texts_size"],
-        },
-        "duplicate_others": {
-            "count": row["duplicate_others_count"],
-            "size": row["duplicate_others_size"],
-        },
-    }
-    <h3>Duplicate Files by Type</h3>
-<div class="stats-grid">
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Total Duplicate Files</div>
-    <div class="stat-value">{{ row3_stats.total_duplicates.count }}</div>
-    <div class="stat-sub">{{ row3_stats.total_duplicates.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Duplicate Images</div>
-    <div class="stat-value">{{ row3_stats.duplicate_images.count }}</div>
-    <div class="stat-sub">{{ row3_stats.duplicate_images.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Duplicate Videos</div>
-    <div class="stat-value">{{ row3_stats.duplicate_videos.count }}</div>
-    <div class="stat-sub">{{ row3_stats.duplicate_videos.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Duplicate Audio</div>
-    <div class="stat-value">{{ row3_stats.duplicate_audio.count }}</div>
-    <div class="stat-sub">{{ row3_stats.duplicate_audio.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Duplicate PDFs</div>
-    <div class="stat-value">{{ row3_stats.duplicate_pdfs.count }}</div>
-    <div class="stat-sub">{{ row3_stats.duplicate_pdfs.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Duplicate Texts</div>
-    <div class="stat-value">{{ row3_stats.duplicate_texts.count }}</div>
-    <div class="stat-sub">{{ row3_stats.duplicate_texts.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Duplicate Others</div>
-    <div class="stat-value">{{ row3_stats.duplicate_others.count }}</div>
-    <div class="stat-sub">{{ row3_stats.duplicate_others.size | human_size }}</div>
-  </a>
-</div>
-==
-def get_dashboard_row4_stats(conn):
-    row = conn.execute("""
-        SELECT
-            COUNT(*) AS total_hidden_count,
-            COALESCE(SUM(file_size), 0) AS total_hidden_size,
-
-            SUM(CASE WHEN mime_type LIKE 'image/%' THEN 1 ELSE 0 END) AS hidden_images_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS hidden_images_size,
-
-            SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS hidden_videos_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS hidden_videos_size,
-
-            SUM(CASE WHEN mime_type LIKE 'audio/%' THEN 1 ELSE 0 END) AS hidden_audio_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'audio/%' THEN file_size ELSE 0 END), 0) AS hidden_audio_size,
-
-            SUM(CASE WHEN mime_type = 'application/pdf' THEN 1 ELSE 0 END) AS hidden_pdfs_count,
-            COALESCE(SUM(CASE WHEN mime_type = 'application/pdf' THEN file_size ELSE 0 END), 0) AS hidden_pdfs_size,
-
-            SUM(CASE WHEN mime_type LIKE 'text/%' THEN 1 ELSE 0 END) AS hidden_texts_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'text/%' THEN file_size ELSE 0 END), 0) AS hidden_texts_size,
-
-            SUM(
-                CASE
-                    WHEN mime_type IS NULL
-                         OR TRIM(mime_type) = ''
-                         OR (
-                             mime_type NOT LIKE 'image/%'
-                             AND mime_type NOT LIKE 'video/%'
-                             AND mime_type NOT LIKE 'audio/%'
-                             AND mime_type <> 'application/pdf'
-                             AND mime_type NOT LIKE 'text/%'
-                         )
-                    THEN 1 ELSE 0
-                END
-            ) AS hidden_others_count,
-            COALESCE(SUM(
-                CASE
-                    WHEN mime_type IS NULL
-                         OR TRIM(mime_type) = ''
-                         OR (
-                             mime_type NOT LIKE 'image/%'
-                             AND mime_type NOT LIKE 'video/%'
-                             AND mime_type NOT LIKE 'audio/%'
-                             AND mime_type <> 'application/pdf'
-                             AND mime_type NOT LIKE 'text/%'
-                         )
-                    THEN file_size ELSE 0
-                END
-            ), 0) AS hidden_others_size
-        FROM files
-        WHERE deleted_at IS NULL
-          AND quarantine_path IS NULL
-          AND (is_hidden = 1 OR is_in_hidden_directory = 1)
-    """).fetchone()
-
-    return {
-        "total_hidden": {
-            "count": row["total_hidden_count"],
-            "size": row["total_hidden_size"],
-        },
-        "hidden_images": {
-            "count": row["hidden_images_count"],
-            "size": row["hidden_images_size"],
-        },
-        "hidden_videos": {
-            "count": row["hidden_videos_count"],
-            "size": row["hidden_videos_size"],
-        },
-        "hidden_audio": {
-            "count": row["hidden_audio_count"],
-            "size": row["hidden_audio_size"],
-        },
-        "hidden_pdfs": {
-            "count": row["hidden_pdfs_count"],
-            "size": row["hidden_pdfs_size"],
-        },
-        "hidden_texts": {
-            "count": row["hidden_texts_count"],
-            "size": row["hidden_texts_size"],
-        },
-        "hidden_others": {
-            "count": row["hidden_others_count"],
-            "size": row["hidden_others_size"],
-        },
-    }
-Template for Row 4
-<h3>Hidden Files by Type</h3>
-<div class="stats-grid">
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Total Hidden Files</div>
-    <div class="stat-value">{{ row4_stats.total_hidden.count }}</div>
-    <div class="stat-sub">{{ row4_stats.total_hidden.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Hidden Images</div>
-    <div class="stat-value">{{ row4_stats.hidden_images.count }}</div>
-    <div class="stat-sub">{{ row4_stats.hidden_images.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Hidden Videos</div>
-    <div class="stat-value">{{ row4_stats.hidden_videos.count }}</div>
-    <div class="stat-sub">{{ row4_stats.hidden_videos.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Hidden Audio</div>
-    <div class="stat-value">{{ row4_stats.hidden_audio.count }}</div>
-    <div class="stat-sub">{{ row4_stats.hidden_audio.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Hidden PDFs</div>
-    <div class="stat-value">{{ row4_stats.hidden_pdfs.count }}</div>
-    <div class="stat-sub">{{ row4_stats.hidden_pdfs.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Hidden Texts</div>
-    <div class="stat-value">{{ row4_stats.hidden_texts.count }}</div>
-    <div class="stat-sub">{{ row4_stats.hidden_texts.size | human_size }}</div>
-  </a>
-
-  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-    <div class="stat-label">Hidden Others</div>
-    <div class="stat-value">{{ row4_stats.hidden_others.count }}</div>
-    <div class="stat-sub">{{ row4_stats.hidden_others.size | human_size }}</div>
-  </a>
-</div>
-==
-row4_stats = get_dashboard_row4_stats(conn)
-stats = get_dashboard_row4_stats(conn)
-print(
-    stats["total_hidden"]["count"],
-    stats["hidden_images"]["count"]
-    + stats["hidden_videos"]["count"]
-    + stats["hidden_audio"]["count"]
-    + stats["hidden_pdfs"]["count"]
-    + stats["hidden_texts"]["count"]
-    + stats["hidden_others"]["count"]
-)
-
-==
-
-@app.route("/files/type/<kind>")
-def files_by_type(kind):
-    conn = get_db()
-
-    if kind == "canonical":
-        rows = conn.execute("""
-            SELECT
-                f.id AS canonical_file_id,
-                f.source_path AS canonical_path,
-                f.library_realpath AS canonical_library_path,
-                f.media_type,
-                f.mime_type,
-                f.extension,
-                f.file_size,
-                0 AS duplicate_count
-            FROM files f
-            WHERE f.is_canonical = 1
-            ORDER BY f.source_path
-        """).fetchall()
+    if file_type == "canonical":
+        base_where = "f.is_canonical = 1"
         page_title = "Canonical Files"
 
-    elif kind == "duplicates":
-        rows = conn.execute("""
-            SELECT
-                f.id AS canonical_file_id,
-                f.source_path AS canonical_path,
-                f.library_realpath AS canonical_library_path,
-                f.media_type,
-                f.mime_type,
-                f.extension,
-                f.file_size,
-                COUNT(d.id) AS duplicate_count
-            FROM files f
-            JOIN files d
-                ON d.duplicate_of_file_id = f.id
-            GROUP BY
-                f.id,
-                f.source_path,
-                f.library_realpath,
-                f.media_type,
-                f.mime_type,
-                f.extension,
-                f.file_size
-            ORDER BY duplicate_count DESC, f.source_path
-        """).fetchall()
+    elif file_type == "duplicates":
+        base_where = "1=1"
+        join_sql = "JOIN files d ON d.duplicate_of_file_id = f.id"
+        duplicate_count_expr = "COUNT(d.id) AS duplicate_count"
         page_title = "Duplicate Files"
 
-    elif kind == "hidden":
-        rows = conn.execute("""
-            SELECT
-                f.id AS canonical_file_id,
-                f.source_path AS canonical_path,
-                f.library_realpath AS canonical_library_path,
-                f.media_type,
-                f.mime_type,
-                f.extension,
-                f.file_size,
-                COUNT(d.id) AS duplicate_count
-            FROM files f
-            LEFT JOIN files d
-                ON d.duplicate_of_file_id = f.id
-            WHERE (f.is_hidden = 1 OR f.is_in_hidden_directory = 1)
-            GROUP BY
-                f.id,
-                f.source_path,
-                f.library_realpath,
-                f.media_type,
-                f.mime_type,
-                f.extension,
-                f.file_size
-            ORDER BY f.source_path
-        """).fetchall()
+    elif file_type == "hidden":
+        base_where = "(f.is_hidden = 1 OR f.is_in_hidden_directory = 1)"
+        join_sql = "LEFT JOIN files d ON d.duplicate_of_file_id = f.id"
+        duplicate_count_expr = "COUNT(d.id) AS duplicate_count"
         page_title = "Hidden Files"
 
-    elif kind == "empty":
-        rows = conn.execute("""
-            SELECT
-                f.id AS canonical_file_id,
-                f.source_path AS canonical_path,
-                f.library_realpath AS canonical_library_path,
-                f.media_type,
-                f.mime_type,
-                f.extension,
-                f.file_size,
-                0 AS duplicate_count
-            FROM files f
-            WHERE f.is_empty_file = 1
-            ORDER BY f.source_path
-        """).fetchall()
+    elif file_type == "empty":
+        base_where = "f.is_empty_file = 1"
         page_title = "Empty Files"
 
     else:
-        conn.close()
-        abort(404)
+        raise ValueError(f"Unknown file_type: {file_type}")
+
+    media_where = ""
+    media_label = ""
+
+    if media_type == "images":
+        media_where = "AND f.mime_type LIKE 'image/%'"
+        media_label = "Images"
+    elif media_type == "videos":
+        media_where = "AND f.mime_type LIKE 'video/%'"
+        media_label = "Videos"
+    elif media_type == "audio":
+        media_where = "AND f.mime_type LIKE 'audio/%'"
+        media_label = "Audio"
+    elif media_type == "pdfs":
+        media_where = "AND f.mime_type = 'application/pdf'"
+        media_label = "PDFs"
+    elif media_type == "texts":
+        media_where = "AND f.mime_type LIKE 'text/%'"
+        media_label = "Texts"
+    elif media_type == "others":
+        media_where = """
+            AND (
+                f.mime_type IS NULL
+                OR TRIM(f.mime_type) = ''
+                OR (
+                    f.mime_type NOT LIKE 'image/%'
+                    AND f.mime_type NOT LIKE 'video/%'
+                    AND f.mime_type NOT LIKE 'audio/%'
+                    AND f.mime_type <> 'application/pdf'
+                    AND f.mime_type NOT LIKE 'text/%'
+                )
+            )
+        """
+        media_label = "Others"
+    elif media_type is None:
+        media_label = ""
+    else:
+        raise ValueError(f"Unknown media_type: {media_type}")
+
+    if media_label:
+        page_title = f"{page_title} - {media_label}"
+
+    rows = conn.execute(f"""
+        SELECT
+            f.id AS canonical_file_id,
+            f.source_path AS canonical_path,
+            f.library_realpath AS canonical_library_path,
+            f.media_type,
+            f.mime_type,
+            f.extension,
+            f.file_size,
+            {duplicate_count_expr}
+        FROM files f
+        {join_sql}
+        WHERE {base_where}
+        {media_where}
+        GROUP BY
+            f.id,
+            f.source_path,
+            f.library_realpath,
+            f.media_type,
+            f.mime_type,
+            f.extension,
+            f.file_size
+        ORDER BY f.source_path
+    """).fetchall()
 
     rows = [dict(r) for r in rows]
     for r in rows:
         r["preview_kind"] = preview_kind(r.get("mime_type"))
         r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
 
-    conn.close()
-    return render_template("files_filtered.html", rows=rows, page_title=page_title)
-==
-    
+    return rows, page_title
