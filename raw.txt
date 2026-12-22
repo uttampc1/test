@@ -184,3 +184,110 @@ print(
     + stats["hidden_texts"]["count"]
     + stats["hidden_others"]["count"]
 )
+
+==
+
+@app.route("/files/type/<kind>")
+def files_by_type(kind):
+    conn = get_db()
+
+    if kind == "canonical":
+        rows = conn.execute("""
+            SELECT
+                f.id AS canonical_file_id,
+                f.source_path AS canonical_path,
+                f.library_realpath AS canonical_library_path,
+                f.media_type,
+                f.mime_type,
+                f.extension,
+                f.file_size,
+                0 AS duplicate_count
+            FROM files f
+            WHERE f.is_canonical = 1
+            ORDER BY f.source_path
+        """).fetchall()
+        page_title = "Canonical Files"
+
+    elif kind == "duplicates":
+        rows = conn.execute("""
+            SELECT
+                f.id AS canonical_file_id,
+                f.source_path AS canonical_path,
+                f.library_realpath AS canonical_library_path,
+                f.media_type,
+                f.mime_type,
+                f.extension,
+                f.file_size,
+                COUNT(d.id) AS duplicate_count
+            FROM files f
+            JOIN files d
+                ON d.duplicate_of_file_id = f.id
+            GROUP BY
+                f.id,
+                f.source_path,
+                f.library_realpath,
+                f.media_type,
+                f.mime_type,
+                f.extension,
+                f.file_size
+            ORDER BY duplicate_count DESC, f.source_path
+        """).fetchall()
+        page_title = "Duplicate Files"
+
+    elif kind == "hidden":
+        rows = conn.execute("""
+            SELECT
+                f.id AS canonical_file_id,
+                f.source_path AS canonical_path,
+                f.library_realpath AS canonical_library_path,
+                f.media_type,
+                f.mime_type,
+                f.extension,
+                f.file_size,
+                COUNT(d.id) AS duplicate_count
+            FROM files f
+            LEFT JOIN files d
+                ON d.duplicate_of_file_id = f.id
+            WHERE (f.is_hidden = 1 OR f.is_in_hidden_directory = 1)
+            GROUP BY
+                f.id,
+                f.source_path,
+                f.library_realpath,
+                f.media_type,
+                f.mime_type,
+                f.extension,
+                f.file_size
+            ORDER BY f.source_path
+        """).fetchall()
+        page_title = "Hidden Files"
+
+    elif kind == "empty":
+        rows = conn.execute("""
+            SELECT
+                f.id AS canonical_file_id,
+                f.source_path AS canonical_path,
+                f.library_realpath AS canonical_library_path,
+                f.media_type,
+                f.mime_type,
+                f.extension,
+                f.file_size,
+                0 AS duplicate_count
+            FROM files f
+            WHERE f.is_empty_file = 1
+            ORDER BY f.source_path
+        """).fetchall()
+        page_title = "Empty Files"
+
+    else:
+        conn.close()
+        abort(404)
+
+    rows = [dict(r) for r in rows]
+    for r in rows:
+        r["preview_kind"] = preview_kind(r.get("mime_type"))
+        r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
+
+    conn.close()
+    return render_template("files_filtered.html", rows=rows, page_title=page_title)
+==
+    
