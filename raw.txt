@@ -1,141 +1,279 @@
+@app.get("/files/type/<media_type>")
+def files_by_type(media_type):
+    media_type = media_type.lower()
+
+    filters = {
+        "images": "f.mime_type LIKE 'image/%'",
+        "videos": "f.mime_type LIKE 'video/%'",
+        "audio": "f.mime_type LIKE 'audio/%'",
+        "pdfs": "f.mime_type = 'application/pdf'",
+        "text": "f.mime_type LIKE 'text/%'",
+    }
+
+    titles = {
+        "images": "Images",
+        "videos": "Videos",
+        "audio": "Audio",
+        "pdfs": "PDFs",
+        "text": "Text",
+    }
+
+    if media_type not in filters:
+        abort(404)
+
+    conn = get_db()
+
+    rows = conn.execute(f"""
+        SELECT
+            f.*,
+            COUNT(d.id) AS duplicate_count
+        FROM files f
+        LEFT JOIN files d
+          ON d.duplicate_of_file_id = f.id
+         AND d.deleted_at IS NULL
+        WHERE f.is_duplicate = 0
+          AND f.deleted_at IS NULL
+          AND {filters[media_type]}
+        GROUP BY f.id
+        ORDER BY f.source_path
+    """).fetchall()
+
+    result_rows = []
+    for row in rows:
+        preview_kind, preview_label = get_preview_info(row)
+
+        result_rows.append({
+            "canonical_file_id": row["id"],
+            "canonical_path": row["source_path"],
+            "preview_kind": preview_kind,
+            "preview_label": preview_label,
+            "duplicate_count": row["duplicate_count"],
+        })
+
+    conn.close()
+
+    return render_template(
+        "files_by_type.html",
+        title=titles[media_type],
+        rows=result_rows,
+    )
+==
+files_by_type.html
 {% extends "base.html" %}
 
 {% block content %}
 <section>
-  <h2>Dashboard</h2>
+  <h2>{{ title }}</h2>
 
-  <div class="stats-grid">
-    <div class="stat-card">
-      <div class="stat-label">Total files</div>
-      <div class="stat-value">{{ total_files }}</div>
-    </div>
-
-    <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
-      <div class="stat-label">Canonical files</div>
-      <div class="stat-value">{{ canonical_files }}</div>
-    </a>
-
-    <div class="stat-card">
-      <div class="stat-label">Total Empty files</div>
-      <div class="stat-value">{{ total_empty_files }}</div>
-    </div>
-
-    <a class="stat-card stat-card-link" href="{{ url_for('duplicates') }}">
-      <div class="stat-label">Duplicate files</div>
-      <div class="stat-value">{{ duplicate_files }}</div>
-    </a>
-
-    <div class="stat-card">
-      <div class="stat-label">Total Hidden files</div>
-      <div class="stat-value">{{ total_hidden_files }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Total copied files</div>
-      <div class="stat-value">{{ total_copied_files }}</div>
-    </div>
-
-    <a class="stat-card stat-card-link" href="{{ url_for('duplicates') }}">
-      <div class="stat-label">Duplicate groups</div>
-      <div class="stat-value">{{ duplicate_groups }}</div>
-    </a>
-
-    <div class="stat-card">
-      <div class="stat-label">New groups</div>
-      <div class="stat-value">{{ new_groups }}</div>
-    </div>
-
-    <a class="stat-card stat-card-link" href="{{ url_for('marked_for_deletion') }}">
-      <div class="stat-label">Marked for deletion</div>
-      <div class="stat-value">{{ marked_for_deletion }}</div>
-    </a>
-
-    <div class="stat-card">
-      <div class="stat-label">Viewed groups</div>
-      <div class="stat-value">{{ viewed_groups }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Reviewed groups</div>
-      <div class="stat-value">{{ reviewed_groups }}</div>
-    </div>
-  </div>
-
-  <h3>Library Composition (includes duplicates)</h3>
-  <div class="stats-grid">
-    <div class="stat-card">
-      <div class="stat-label">Images</div>
-      <div class="stat-value">{{ media_stats.images.count }}</div>
-      <div class="stat-sub">{{ media_stats.images.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Videos</div>
-      <div class="stat-value">{{ media_stats.videos.count }}</div>
-      <div class="stat-sub">{{ media_stats.videos.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Audio</div>
-      <div class="stat-value">{{ media_stats.audio.count }}</div>
-      <div class="stat-sub">{{ media_stats.audio.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">PDFs</div>
-      <div class="stat-value">{{ media_stats.pdfs.count }}</div>
-      <div class="stat-sub">{{ media_stats.pdfs.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Text</div>
-      <div class="stat-value">{{ media_stats.text.count }}</div>
-      <div class="stat-sub">{{ media_stats.text.total_size | human_size }}</div>
-    </div>
-  </div>
-
-  <div class="stats-grid">
-    <div class="stat-card">
-      <div class="stat-label">All Duplicates</div>
-      <div class="stat-value">{{ duplicate_size_stats.total.count }}</div>
-      <div class="stat-sub">{{ duplicate_size_stats.total.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Images</div>
-      <div class="stat-value">{{ duplicate_size_stats.images.count }}</div>
-      <div class="stat-sub">{{ duplicate_size_stats.images.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Videos</div>
-      <div class="stat-value">{{ duplicate_size_stats.videos.count }}</div>
-      <div class="stat-sub">{{ duplicate_size_stats.videos.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Audio</div>
-      <div class="stat-value">{{ duplicate_size_stats.audio.count }}</div>
-      <div class="stat-sub">{{ duplicate_size_stats.audio.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">PDFs</div>
-      <div class="stat-value">{{ duplicate_size_stats.pdfs.count }}</div>
-      <div class="stat-sub">{{ duplicate_size_stats.pdfs.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Text</div>
-      <div class="stat-value">{{ duplicate_size_stats.text.count }}</div>
-      <div class="stat-sub">{{ duplicate_size_stats.text.total_size | human_size }}</div>
-    </div>
-
-    <div class="stat-card">
-      <div class="stat-label">Others</div>
-      <div class="stat-value">{{ duplicate_size_stats.others.count }}</div>
-      <div class="stat-sub">{{ duplicate_size_stats.others.total_size | human_size }}</div>
-    </div>
-  </div>
+  {% with
+    items=rows,
+    from_page='files',
+    empty_message='No files found for this type.',
+    show_status=True
+  %}
+    {% include "_group_grid.html" %}
+  {% endwith %}
 </section>
 {% endblock %}
+
+====
+
+<h3>Library Composition (includes duplicates)</h3>
+<div class="stats-grid">
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_type', media_type='images') }}">
+    <div class="stat-label">Images</div>
+    <div class="stat-value">{{ media_stats.images.count }}</div>
+    <div class="stat-sub">{{ media_stats.images.total_size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_type', media_type='videos') }}">
+    <div class="stat-label">Videos</div>
+    <div class="stat-value">{{ media_stats.videos.count }}</div>
+    <div class="stat-sub">{{ media_stats.videos.total_size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_type', media_type='audio') }}">
+    <div class="stat-label">Audio</div>
+    <div class="stat-value">{{ media_stats.audio.count }}</div>
+    <div class="stat-sub">{{ media_stats.audio.total_size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_type', media_type='pdfs') }}">
+    <div class="stat-label">PDFs</div>
+    <div class="stat-value">{{ media_stats.pdfs.count }}</div>
+    <div class="stat-sub">{{ media_stats.pdfs.total_size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_type', media_type='text') }}">
+    <div class="stat-label">Text</div>
+    <div class="stat-value">{{ media_stats.text.count }}</div>
+    <div class="stat-sub">{{ media_stats.text.total_size | human_size }}</div>
+  </a>
+</div>
+==
+def get_dashboard_row1_stats(conn):
+    row = conn.execute("""
+        SELECT
+            COUNT(*) AS total_files_count,
+            COALESCE(SUM(file_size), 0) AS total_files_size,
+
+            SUM(CASE WHEN is_canonical = 1 THEN 1 ELSE 0 END) AS canonical_files_count,
+            COALESCE(SUM(CASE WHEN is_canonical = 1 THEN file_size ELSE 0 END), 0) AS canonical_files_size,
+
+            SUM(CASE WHEN is_duplicate = 1 THEN 1 ELSE 0 END) AS duplicate_files_count,
+            COALESCE(SUM(CASE WHEN is_duplicate = 1 THEN file_size ELSE 0 END), 0) AS duplicate_files_size,
+
+            SUM(CASE WHEN (is_hidden = 1 OR is_in_hidden_directory = 1) THEN 1 ELSE 0 END) AS hidden_files_count,
+            COALESCE(SUM(CASE WHEN (is_hidden = 1 OR is_in_hidden_directory = 1) THEN file_size ELSE 0 END), 0) AS hidden_files_size,
+
+            SUM(CASE WHEN is_empty_file = 1 THEN 1 ELSE 0 END) AS empty_files_count,
+            COALESCE(SUM(CASE WHEN is_empty_file = 1 THEN file_size ELSE 0 END), 0) AS empty_files_size
+        FROM files
+        WHERE deleted_at IS NULL
+          AND quarantine_path IS NULL
+    """).fetchone()
+
+    return {
+        "total_files": {
+            "count": row["total_files_count"],
+            "size": row["total_files_size"],
+        },
+        "canonical_files": {
+            "count": row["canonical_files_count"],
+            "size": row["canonical_files_size"],
+        },
+        "duplicate_files": {
+            "count": row["duplicate_files_count"],
+            "size": row["duplicate_files_size"],
+        },
+        "hidden_files": {
+            "count": row["hidden_files_count"],
+            "size": row["hidden_files_size"],
+        },
+        "empty_files": {
+            "count": row["empty_files_count"],
+            "size": row["empty_files_size"],
+        },
+    }
+    ==
+    def get_dashboard_row2_stats(conn):
+    row = conn.execute("""
+        SELECT
+            COUNT(*) AS total_canonical_count,
+            COALESCE(SUM(file_size), 0) AS total_canonical_size,
+
+            SUM(CASE WHEN mime_type LIKE 'image/%' THEN 1 ELSE 0 END) AS images_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS images_size,
+
+            SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS videos_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS videos_size,
+
+            SUM(CASE WHEN mime_type LIKE 'audio/%' THEN 1 ELSE 0 END) AS audio_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'audio/%' THEN file_size ELSE 0 END), 0) AS audio_size,
+
+            SUM(CASE WHEN mime_type = 'application/pdf' THEN 1 ELSE 0 END) AS pdfs_count,
+            COALESCE(SUM(CASE WHEN mime_type = 'application/pdf' THEN file_size ELSE 0 END), 0) AS pdfs_size,
+
+            SUM(CASE WHEN mime_type LIKE 'text/%' THEN 1 ELSE 0 END) AS text_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'text/%' THEN file_size ELSE 0 END), 0) AS text_size,
+
+            SUM(
+                CASE
+                    WHEN NOT (
+                        mime_type LIKE 'image/%'
+                        OR mime_type LIKE 'video/%'
+                        OR mime_type LIKE 'audio/%'
+                        OR mime_type = 'application/pdf'
+                        OR mime_type LIKE 'text/%'
+                    )
+                    THEN 1 ELSE 0
+                END
+            ) AS others_count,
+            COALESCE(SUM(
+                CASE
+                    WHEN NOT (
+                        mime_type LIKE 'image/%'
+                        OR mime_type LIKE 'video/%'
+                        OR mime_type LIKE 'audio/%'
+                        OR mime_type = 'application/pdf'
+                        OR mime_type LIKE 'text/%'
+                    )
+                    THEN file_size ELSE 0
+                END
+            ), 0) AS others_size
+        FROM files
+        WHERE deleted_at IS NULL
+          AND quarantine_path IS NULL
+          AND is_canonical = 1
+    """).fetchone()
+
+    return {
+        "total": {
+            "count": row["total_canonical_count"],
+            "size": row["total_canonical_size"],
+        },
+        "images": {
+            "count": row["images_count"],
+            "size": row["images_size"],
+        },
+        "videos": {
+            "count": row["videos_count"],
+            "size": row["videos_size"],
+        },
+        "audio": {
+            "count": row["audio_count"],
+            "size": row["audio_size"],
+        },
+        "pdfs": {
+            "count": row["pdfs_count"],
+            "size": row["pdfs_size"],
+        },
+        "text": {
+            "count": row["text_count"],
+            "size": row["text_size"],
+        },
+        "others": {
+            "count": row["others_count"],
+            "size": row["others_size"],
+        },
+    }
+
+    ====
+    <h3>Files Overview</h3>
+<div class="stats-grid">
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Total Files</div>
+    <div class="stat-value">{{ row1_stats.total_files.count }}</div>
+    <div class="stat-sub">{{ row1_stats.total_files.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_filter', filter_name='canonical') }}">
+    <div class="stat-label">Canonical Files</div>
+    <div class="stat-value">{{ row1_stats.canonical_files.count }}</div>
+    <div class="stat-sub">{{ row1_stats.canonical_files.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_filter', filter_name='duplicates') }}">
+    <div class="stat-label">Duplicate Files</div>
+    <div class="stat-value">{{ row1_stats.duplicate_files.count }}</div>
+    <div class="stat-sub">{{ row1_stats.duplicate_files.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_filter', filter_name='hidden') }}">
+    <div class="stat-label">Hidden Files</div>
+    <div class="stat-value">{{ row1_stats.hidden_files.count }}</div>
+    <div class="stat-sub">{{ row1_stats.hidden_files.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('files_by_filter', filter_name='empty') }}">
+    <div class="stat-label">Empty Files</div>
+    <div class="stat-value">{{ row1_stats.empty_files.count }}</div>
+    <div class="stat-sub">{{ row1_stats.empty_files.size | human_size }}</div>
+  </a>
+</div>
+
+
+====
+
+
+    
