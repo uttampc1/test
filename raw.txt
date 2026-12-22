@@ -1,31 +1,23 @@
-SELECT COUNT(*) AS null_or_blank_mime_canonical
-FROM files
-WHERE deleted_at IS NULL
-  AND quarantine_path IS NULL
-  AND is_canonical = 1
-  AND (mime_type IS NULL OR TRIM(mime_type) = '');
-  ==
-
-  def get_dashboard_row2_stats(conn):
+def get_dashboard_row3_stats(conn):
     row = conn.execute("""
         SELECT
-            COUNT(*) AS total_canonical_count,
-            COALESCE(SUM(file_size), 0) AS total_canonical_size,
+            COUNT(*) AS total_duplicates_count,
+            COALESCE(SUM(file_size), 0) AS total_duplicates_size,
 
-            SUM(CASE WHEN mime_type LIKE 'image/%' THEN 1 ELSE 0 END) AS canonical_images_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS canonical_images_size,
+            SUM(CASE WHEN mime_type LIKE 'image/%' THEN 1 ELSE 0 END) AS duplicate_images_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'image/%' THEN file_size ELSE 0 END), 0) AS duplicate_images_size,
 
-            SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS canonical_videos_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS canonical_videos_size,
+            SUM(CASE WHEN mime_type LIKE 'video/%' THEN 1 ELSE 0 END) AS duplicate_videos_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'video/%' THEN file_size ELSE 0 END), 0) AS duplicate_videos_size,
 
-            SUM(CASE WHEN mime_type LIKE 'audio/%' THEN 1 ELSE 0 END) AS canonical_audio_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'audio/%' THEN file_size ELSE 0 END), 0) AS canonical_audio_size,
+            SUM(CASE WHEN mime_type LIKE 'audio/%' THEN 1 ELSE 0 END) AS duplicate_audio_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'audio/%' THEN file_size ELSE 0 END), 0) AS duplicate_audio_size,
 
-            SUM(CASE WHEN mime_type = 'application/pdf' THEN 1 ELSE 0 END) AS canonical_pdfs_count,
-            COALESCE(SUM(CASE WHEN mime_type = 'application/pdf' THEN file_size ELSE 0 END), 0) AS canonical_pdfs_size,
+            SUM(CASE WHEN mime_type = 'application/pdf' THEN 1 ELSE 0 END) AS duplicate_pdfs_count,
+            COALESCE(SUM(CASE WHEN mime_type = 'application/pdf' THEN file_size ELSE 0 END), 0) AS duplicate_pdfs_size,
 
-            SUM(CASE WHEN mime_type LIKE 'text/%' THEN 1 ELSE 0 END) AS canonical_texts_count,
-            COALESCE(SUM(CASE WHEN mime_type LIKE 'text/%' THEN file_size ELSE 0 END), 0) AS canonical_texts_size,
+            SUM(CASE WHEN mime_type LIKE 'text/%' THEN 1 ELSE 0 END) AS duplicate_texts_count,
+            COALESCE(SUM(CASE WHEN mime_type LIKE 'text/%' THEN file_size ELSE 0 END), 0) AS duplicate_texts_size,
 
             SUM(
                 CASE
@@ -40,7 +32,7 @@ WHERE deleted_at IS NULL
                          )
                     THEN 1 ELSE 0
                 END
-            ) AS canonical_others_count,
+            ) AS duplicate_others_count,
             COALESCE(SUM(
                 CASE
                     WHEN mime_type IS NULL
@@ -54,40 +46,141 @@ WHERE deleted_at IS NULL
                          )
                     THEN file_size ELSE 0
                 END
-            ), 0) AS canonical_others_size
+            ), 0) AS duplicate_others_size
         FROM files
         WHERE deleted_at IS NULL
           AND quarantine_path IS NULL
-          AND is_canonical = 1
+          AND is_duplicate = 1
     """).fetchone()
 
     return {
-        "total_canonical": {
-            "count": row["total_canonical_count"],
-            "size": row["total_canonical_size"],
+        "total_duplicates": {
+            "count": row["total_duplicates_count"],
+            "size": row["total_duplicates_size"],
         },
-        "canonical_images": {
-            "count": row["canonical_images_count"],
-            "size": row["canonical_images_size"],
+        "duplicate_images": {
+            "count": row["duplicate_images_count"],
+            "size": row["duplicate_images_size"],
         },
-        "canonical_videos": {
-            "count": row["canonical_videos_count"],
-            "size": row["canonical_videos_size"],
+        "duplicate_videos": {
+            "count": row["duplicate_videos_count"],
+            "size": row["duplicate_videos_size"],
         },
-        "canonical_audio": {
-            "count": row["canonical_audio_count"],
-            "size": row["canonical_audio_size"],
+        "duplicate_audio": {
+            "count": row["duplicate_audio_count"],
+            "size": row["duplicate_audio_size"],
         },
-        "canonical_pdfs": {
-            "count": row["canonical_pdfs_count"],
-            "size": row["canonical_pdfs_size"],
+        "duplicate_pdfs": {
+            "count": row["duplicate_pdfs_count"],
+            "size": row["duplicate_pdfs_size"],
         },
-        "canonical_texts": {
-            "count": row["canonical_texts_count"],
-            "size": row["canonical_texts_size"],
+        "duplicate_texts": {
+            "count": row["duplicate_texts_count"],
+            "size": row["duplicate_texts_size"],
         },
-        "canonical_others": {
-            "count": row["canonical_others_count"],
-            "size": row["canonical_others_size"],
+        "duplicate_others": {
+            "count": row["duplicate_others_count"],
+            "size": row["duplicate_others_size"],
         },
     }
+    <h3>Duplicate Files by Type</h3>
+<div class="stats-grid">
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Total Duplicate Files</div>
+    <div class="stat-value">{{ row3_stats.total_duplicates.count }}</div>
+    <div class="stat-sub">{{ row3_stats.total_duplicates.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Duplicate Images</div>
+    <div class="stat-value">{{ row3_stats.duplicate_images.count }}</div>
+    <div class="stat-sub">{{ row3_stats.duplicate_images.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Duplicate Videos</div>
+    <div class="stat-value">{{ row3_stats.duplicate_videos.count }}</div>
+    <div class="stat-sub">{{ row3_stats.duplicate_videos.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Duplicate Audio</div>
+    <div class="stat-value">{{ row3_stats.duplicate_audio.count }}</div>
+    <div class="stat-sub">{{ row3_stats.duplicate_audio.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Duplicate PDFs</div>
+    <div class="stat-value">{{ row3_stats.duplicate_pdfs.count }}</div>
+    <div class="stat-sub">{{ row3_stats.duplicate_pdfs.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Duplicate Texts</div>
+    <div class="stat-value">{{ row3_stats.duplicate_texts.count }}</div>
+    <div class="stat-sub">{{ row3_stats.duplicate_texts.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Duplicate Others</div>
+    <div class="stat-value">{{ row3_stats.duplicate_others.count }}</div>
+    <div class="stat-sub">{{ row3_stats.duplicate_others.size | human_size }}</div>
+  </a>
+</div>
+==
+<h3>Hidden Files by Type</h3>
+<div class="stats-grid">
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Total Hidden Files</div>
+    <div class="stat-value">{{ row4_stats.total_hidden.count }}</div>
+    <div class="stat-sub">{{ row4_stats.total_hidden.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Hidden Images</div>
+    <div class="stat-value">{{ row4_stats.hidden_images.count }}</div>
+    <div class="stat-sub">{{ row4_stats.hidden_images.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Hidden Videos</div>
+    <div class="stat-value">{{ row4_stats.hidden_videos.count }}</div>
+    <div class="stat-sub">{{ row4_stats.hidden_videos.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Hidden Audio</div>
+    <div class="stat-value">{{ row4_stats.hidden_audio.count }}</div>
+    <div class="stat-sub">{{ row4_stats.hidden_audio.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Hidden PDFs</div>
+    <div class="stat-value">{{ row4_stats.hidden_pdfs.count }}</div>
+    <div class="stat-sub">{{ row4_stats.hidden_pdfs.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Hidden Texts</div>
+    <div class="stat-value">{{ row4_stats.hidden_texts.count }}</div>
+    <div class="stat-sub">{{ row4_stats.hidden_texts.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Hidden Others</div>
+    <div class="stat-value">{{ row4_stats.hidden_others.count }}</div>
+    <div class="stat-sub">{{ row4_stats.hidden_others.size | human_size }}</div>
+  </a>
+</div>
+==
+row4_stats = get_dashboard_row4_stats(conn)
+stats = get_dashboard_row4_stats(conn)
+print(
+    stats["total_hidden"]["count"],
+    stats["hidden_images"]["count"]
+    + stats["hidden_videos"]["count"]
+    + stats["hidden_audio"]["count"]
+    + stats["hidden_pdfs"]["count"]
+    + stats["hidden_texts"]["count"]
+    + stats["hidden_others"]["count"]
+)
