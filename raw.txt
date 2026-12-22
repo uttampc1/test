@@ -271,7 +271,51 @@ def get_dashboard_row1_stats(conn):
     <div class="stat-sub">{{ row1_stats.empty_files.size | human_size }}</div>
   </a>
 </div>
+==
+<h3>Canonical Files by Type</h3>
+<div class="stats-grid">
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Total Canonical Files</div>
+    <div class="stat-value">{{ row2_stats.total_canonical.count }}</div>
+    <div class="stat-sub">{{ row2_stats.total_canonical.size | human_size }}</div>
+  </a>
 
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Canonical Images</div>
+    <div class="stat-value">{{ row2_stats.canonical_images.count }}</div>
+    <div class="stat-sub">{{ row2_stats.canonical_images.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Canonical Videos</div>
+    <div class="stat-value">{{ row2_stats.canonical_videos.count }}</div>
+    <div class="stat-sub">{{ row2_stats.canonical_videos.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Canonical Audio</div>
+    <div class="stat-value">{{ row2_stats.canonical_audio.count }}</div>
+    <div class="stat-sub">{{ row2_stats.canonical_audio.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Canonical PDFs</div>
+    <div class="stat-value">{{ row2_stats.canonical_pdfs.count }}</div>
+    <div class="stat-sub">{{ row2_stats.canonical_pdfs.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Canonical Texts</div>
+    <div class="stat-value">{{ row2_stats.canonical_texts.count }}</div>
+    <div class="stat-sub">{{ row2_stats.canonical_texts.size | human_size }}</div>
+  </a>
+
+  <a class="stat-card stat-card-link" href="{{ url_for('all_files') }}">
+    <div class="stat-label">Canonical Others</div>
+    <div class="stat-value">{{ row2_stats.canonical_others.count }}</div>
+    <div class="stat-sub">{{ row2_stats.canonical_others.size | human_size }}</div>
+  </a>
+</div>
 
 ====
 
