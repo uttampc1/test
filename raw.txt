@@ -1,100 +1,256 @@
-def get_filtered_rows(conn, file_type, media_type=None):
-    base_where = ""
-    duplicate_count_expr = "0 AS duplicate_count"
-    join_sql = ""
+@app.post("/copy-marked/apply")
+def copy_marked_apply():
+    destination_root = (request.form.get("destination_root") or "").strip()
 
-    if file_type == "canonical":
-        base_where = "f.is_canonical = 1"
-        page_title = "Canonical Files"
+    if not destination_root:
+        flash("Destination root is required.", "error")
+        return redirect(url_for("copy_marked_review"))
 
-    elif file_type == "duplicates":
-        base_where = "1=1"
-        join_sql = "JOIN files d ON d.duplicate_of_file_id = f.id"
-        duplicate_count_expr = "COUNT(d.id) AS duplicate_count"
-        page_title = "Duplicate Files"
+    destination_root = os.path.abspath(destination_root)
 
-    elif file_type == "hidden":
-        base_where = "(f.is_hidden = 1 OR f.is_in_hidden_directory = 1)"
-        join_sql = "LEFT JOIN files d ON d.duplicate_of_file_id = f.id"
-        duplicate_count_expr = "COUNT(d.id) AS duplicate_count"
-        page_title = "Hidden Files"
+    conn = get_db()
 
-    elif file_type == "empty":
-        base_where = "f.is_empty_file = 1"
-        page_title = "Empty Files"
-
-    else:
-        raise ValueError(f"Unknown file_type: {file_type}")
-
-    media_where = ""
-    media_label = ""
-
-    if media_type == "images":
-        media_where = "AND f.mime_type LIKE 'image/%'"
-        media_label = "Images"
-    elif media_type == "videos":
-        media_where = "AND f.mime_type LIKE 'video/%'"
-        media_label = "Videos"
-    elif media_type == "audio":
-        media_where = "AND f.mime_type LIKE 'audio/%'"
-        media_label = "Audio"
-    elif media_type == "pdfs":
-        media_where = "AND f.mime_type = 'application/pdf'"
-        media_label = "PDFs"
-    elif media_type == "texts":
-        media_where = "AND f.mime_type LIKE 'text/%'"
-        media_label = "Texts"
-    elif media_type == "others":
-        media_where = """
-            AND (
-                f.mime_type IS NULL
-                OR TRIM(f.mime_type) = ''
-                OR (
-                    f.mime_type NOT LIKE 'image/%'
-                    AND f.mime_type NOT LIKE 'video/%'
-                    AND f.mime_type NOT LIKE 'audio/%'
-                    AND f.mime_type <> 'application/pdf'
-                    AND f.mime_type NOT LIKE 'text/%'
-                )
-            )
-        """
-        media_label = "Others"
-    elif media_type is None:
-        media_label = ""
-    else:
-        raise ValueError(f"Unknown media_type: {media_type}")
-
-    if media_label:
-        page_title = f"{page_title} - {media_label}"
-
-    rows = conn.execute(f"""
+    rows = conn.execute("""
         SELECT
-            f.id AS canonical_file_id,
-            f.source_path AS canonical_path,
-            f.library_realpath AS canonical_library_path,
-            f.media_type,
-            f.mime_type,
-            f.extension,
-            f.file_size,
-            {duplicate_count_expr}
-        FROM files f
-        {join_sql}
-        WHERE {base_where}
-        {media_where}
-        GROUP BY
-            f.id,
-            f.source_path,
-            f.library_realpath,
-            f.media_type,
-            f.mime_type,
-            f.extension,
-            f.file_size
-        ORDER BY f.source_path
+            id,
+            source_path,
+            file_size,
+            mime_type,
+            sha256,
+            is_canonical,
+            library_realpath,
+            library_filename,
+            deleted_at,
+            quarantine_path
+        FROM files
+        WHERE marked_for_copy = 1
+          AND deleted_at IS NULL
+        ORDER BY source_path
     """).fetchall()
 
     rows = [dict(r) for r in rows]
-    for r in rows:
-        r["preview_kind"] = preview_kind(r.get("mime_type"))
-        r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
 
-    return rows, page_title
+    results = []
+    copied_count = 0
+    skipped_count = 0
+    collision_count = 0
+    failed_count = 0
+
+    for row in rows:
+        file_id = row["id"]
+        source_path = row["source_path"]
+        source_sha = row["sha256"]
+        dest_path = None
+
+        try:
+            status = evaluate_copy_status(row, include_duplicates=False)
+            if not status["eligible"]:
+                results.append({
+                    "file_id": file_id,
+                    "source_path": source_path,
+                    "dest_path": None,
+                    "status": "skipped" if status["already_copied"] else "failed",
+                    "reason": status["reason"],
+                })
+
+                conn.execute("""
+                    UPDATE files
+                    SET copy_error = ?, marked_for_copy = 0
+                    WHERE id = ?
+                """, (status["reason"], file_id))
+
+                if status["already_copied"]:
+                    skipped_count += 1
+                else:
+                    failed_count += 1
+                continue
+
+            dest_path = build_library_destination_path(destination_root, row)
+            dest_dir = os.path.dirname(dest_path)
+            os.makedirs(dest_dir, exist_ok=True)
+
+            if os.path.exists(dest_path):
+                dest_sha = compute_sha256(dest_path)
+
+                if source_sha and dest_sha == source_sha:
+                    conn.execute("""
+                        UPDATE files
+                        SET
+                            marked_for_copy = 0,
+                            copy_error = NULL,
+                            library_realpath = ?,
+                            copied_at = COALESCE(copied_at, CURRENT_TIMESTAMP)
+                        WHERE id = ?
+                    """, (dest_path, file_id))
+
+                    results.append({
+                        "file_id": file_id,
+                        "source_path": source_path,
+                        "dest_path": dest_path,
+                        "status": "skipped",
+                        "reason": "Destination already exists with same SHA256",
+                    })
+                    skipped_count += 1
+                    continue
+                else:
+                    reason = "Destination exists with different content"
+                    conn.execute("""
+                        UPDATE files
+                        SET copy_error = ?
+                        WHERE id = ?
+                    """, (reason, file_id))
+
+                    results.append({
+                        "file_id": file_id,
+                        "source_path": source_path,
+                        "dest_path": dest_path,
+                        "status": "collision",
+                        "reason": reason,
+                    })
+                    collision_count += 1
+                    continue
+
+            shutil.copy2(source_path, dest_path)
+
+            copied_sha = compute_sha256(dest_path)
+            if source_sha and copied_sha != source_sha:
+                try:
+                    os.remove(dest_path)
+                except Exception:
+                    pass
+
+                reason = "SHA256 mismatch after copy"
+                conn.execute("""
+                    UPDATE files
+                    SET copy_error = ?
+                    WHERE id = ?
+                """, (reason, file_id))
+
+                results.append({
+                    "file_id": file_id,
+                    "source_path": source_path,
+                    "dest_path": dest_path,
+                    "status": "failed",
+                    "reason": reason,
+                })
+                failed_count += 1
+                continue
+
+            library_filename = os.path.basename(dest_path)
+
+            conn.execute("""
+                UPDATE files
+                SET
+                    marked_for_copy = 0,
+                    copied_at = CURRENT_TIMESTAMP,
+                    copy_error = NULL,
+                    library_realpath = ?,
+                    library_filename = ?
+                WHERE id = ?
+            """, (dest_path, library_filename, file_id))
+
+            results.append({
+                "file_id": file_id,
+                "source_path": source_path,
+                "dest_path": dest_path,
+                "status": "copied",
+                "reason": "Copied successfully",
+            })
+            copied_count += 1
+
+        except Exception as e:
+            reason = str(e)
+
+            conn.execute("""
+                UPDATE files
+                SET copy_error = ?
+                WHERE id = ?
+            """, (reason, file_id))
+
+            results.append({
+                "file_id": file_id,
+                "source_path": source_path,
+                "dest_path": dest_path,
+                "status": "failed",
+                "reason": reason,
+            })
+            failed_count += 1
+
+    conn.commit()
+    conn.close()
+
+    return render_template(
+        "copy_marked_results.html",
+        destination_root=destination_root,
+        results=results,
+        copied_count=copied_count,
+        skipped_count=skipped_count,
+        collision_count=collision_count,
+        failed_count=failed_count,
+        total_count=len(rows),
+    )
+===
+
+copy_marked_review.html
+{% extends "base.html" %}
+
+{% block content %}
+<section>
+  <h2>Review Marked Files for Copy</h2>
+
+  <p>
+    Total files: <strong>{{ total_files }}</strong><br>
+    Total size: <strong>{{ total_size | human_size }}</strong>
+  </p>
+
+  <form method="get" action="{{ url_for('copy_marked_review') }}" class="stack-form">
+    <label for="destination_root">Destination Root</label>
+    <input
+      type="text"
+      id="destination_root"
+      name="destination_root"
+      value="{{ destination_root or '' }}"
+      placeholder="/media/usb5tb/homecloud"
+      style="width: 100%;"
+    >
+    <button type="submit">Preview Destination Paths</button>
+  </form>
+
+  {% if files %}
+    <form method="post" action="{{ url_for('copy_marked_apply') }}" style="margin-top: 1rem;">
+      <input type="hidden" name="destination_root" value="{{ destination_root or '' }}">
+
+      <button type="submit" {% if not destination_root %}disabled{% endif %}>
+        Apply Copy
+      </button>
+    </form>
+
+    <div style="margin-top: 1rem;">
+      {% for row in files %}
+        <div class="card" style="margin-bottom: 1rem; padding: 1rem; border: 1px solid #ccc;">
+          <div><strong>ID:</strong> {{ row.id }}</div>
+          <div><strong>Source:</strong> {{ row.source_path }}</div>
+          <div><strong>Size:</strong> {{ row.file_size | human_size }}</div>
+          <div><strong>MIME:</strong> {{ row.mime_type or 'unknown' }}</div>
+
+          {% if row.planned_destination %}
+            <div><strong>Planned Destination:</strong> {{ row.planned_destination }}</div>
+          {% endif %}
+
+          {% if row.copy_status.already_copied %}
+            <div style="color: #856404;"><strong>Status:</strong> Already copied</div>
+          {% elif row.copy_status.eligible %}
+            <div style="color: #155724;"><strong>Status:</strong> Eligible</div>
+          {% else %}
+            <div style="color: #721c24;">
+              <strong>Status:</strong> Blocked - {{ row.copy_status.reason }}
+            </div>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p>No files are marked for copy.</p>
+  {% endif %}
+</section>
+{% endblock %}
