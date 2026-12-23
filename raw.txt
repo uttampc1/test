@@ -1,68 +1,75 @@
-{% if not items %}
-  <p>{{ empty_message }}</p>
-{% else %}
-  <div class="groups-grid">
-    {% for g in items %}
-      <div class="group-item">
-        <a class="group-link" href="{{ url_for('duplicate_detail', canonical_file_id=g.canonical_file_id, from_page=from_page) }}">
-          <article class="group-card">
-            <div class="stack">
-              {% if g.duplicate_count > 0 %}
-                <div class="stack-card stack-back stack-back-2"></div>
-                <div class="stack-card stack-back stack-back-1"></div>
-              {% endif %}
+    conn = get_db_connection()
+    cur = conn.cursor()
 
-              <div class="stack-card stack-front">
-                {% if g.preview_kind == 'image' %}
-                  <img
-                    class="thumb-image"
-                    src="{{ url_for('media_file', file_id=g.canonical_file_id) }}"
-                    alt="{{ g.canonical_path|basename if g.canonical_path else '' }}"
-                  >
-                {% elif g.preview_kind == 'pdf' %}
-                  <div class="thumb placeholder">{{ g.preview_label or 'PDF' }}</div>
-                {% elif g.preview_kind == 'text' %}
-                  <div class="thumb placeholder">{{ g.preview_label }}</div>
-                {% elif g.preview_kind == 'video' %}
-                  <div class="thumb placeholder">VIDEO</div>
-                {% elif g.preview_kind == 'audio' %}
-                  <div class="thumb placeholder">AUDIO</div>
-                {% else %}
-                  <div class="thumb placeholder">{{ g.preview_label }}</div>
-                {% endif %}
-              </div>
+    type_filters = {
+        "images": (
+            "mime_type LIKE 'image/%' "
+            "OR lower(extension) IN ('jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'tif', 'tiff', 'heic')"
+        ),
+        "videos": (
+            "mime_type LIKE 'video/%' "
+            "OR lower(extension) IN ('mp4', 'mov', 'avi', 'mkv', 'webm', 'mts', 'm4v')"
+        ),
+        "audios": (
+            "mime_type LIKE 'audio/%' "
+            "OR lower(extension) IN ('mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg')"
+        ),
+        "pdfs": (
+            "lower(extension) = 'pdf' "
+            "OR mime_type = 'application/pdf'"
+        ),
+        "text": (
+            "mime_type LIKE 'text/%' "
+            "OR lower(extension) IN ('txt', 'md', 'csv', 'log', 'rtf')"
+        ),
+    }
 
-              {% if g.duplicate_count > 0 %}
-                <div class="count-badge">+{{ g.duplicate_count }}</div>
-              {% endif %}
-            </div>
+    total_marked = 0
 
-            {% if show_status %}
-              <div class="group-meta">
-                <div class="status-row">
-                  {% if g.duplicate_count > 0 %}
-                    <span class="status-badge status-new">{{ g.duplicate_count }} duplicates</span>
-                  {% else %}
-                    <span class="status-badge">single copy</span>
-                  {% endif %}
-                </div>
-              </div>
-            {% endif %}
-          </article>
-        </a>
+    try:
+        for category, type_clause in type_filters.items():
+            rows = cur.execute(
+                f"""
+                SELECT id
+                FROM files
+                WHERE is_canonical = 1
+                  AND COALESCE(marked_for_copy, 0) = 0
+                  AND COALESCE(status, '') != 'copied'
+                  AND source_path IS NOT NULL
+                  AND source_path != ''
+                  AND library_filename IS NOT NULL
+                  AND library_filename != ''
+                  AND COALESCE(size, 0) > 0
+                  AND lower(COALESCE(source_path, '')) NOT LIKE '%/.%'
+                  AND lower(COALESCE(source_path, '')) NOT LIKE '.%'
+                  AND ({type_clause})
+                ORDER BY id
+                LIMIT 10
+                """
+            ).fetchall()
 
-        <div class="group-actions">
-          {% if g.marked_for_copy %}
-            <form method="post" action="{{ url_for('unmark_for_copy', file_id=g.canonical_file_id) }}">
-              <button type="submit">Unmark for Copy</button>
-            </form>
-          {% else %}
-            <form method="post" action="{{ url_for('mark_for_copy', file_id=g.canonical_file_id) }}">
-              <button type="submit">Mark for Copy</button>
-            </form>
-          {% endif %}
-        </div>
-      </div>
-    {% endfor %}
-  </div>
-{% endif %}
+            if rows:
+                ids = [row["id"] for row in rows]
+                placeholders = ",".join("?" for _ in ids)
+                cur.execute(
+                    f"""
+                    UPDATE files
+                    SET marked_for_copy = 1
+                    WHERE id IN ({placeholders})
+                    """,
+                    ids
+                )
+                total_marked += len(ids)
+
+        conn.commit()
+
+    except Exception as e:
+        conn.rollback()
+        flash(f"Failed to select next copy batch: {e}", "error")
+        return redirect(url_for("dashboard"))
+    finally:
+        conn.close()
+
+    flash(f"Marked {total_marked} files for copy.", "success")
+    return redirect(url_for("marked_copy_review"))
+    
