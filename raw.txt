@@ -1,75 +1,117 @@
+@app.post("/copy-marked-files")
+def copy_marked_files():
     conn = get_db_connection()
+    conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
-    type_filters = {
-        "images": (
-            "mime_type LIKE 'image/%' "
-            "OR lower(extension) IN ('jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'tif', 'tiff', 'heic')"
-        ),
-        "videos": (
-            "mime_type LIKE 'video/%' "
-            "OR lower(extension) IN ('mp4', 'mov', 'avi', 'mkv', 'webm', 'mts', 'm4v')"
-        ),
-        "audios": (
-            "mime_type LIKE 'audio/%' "
-            "OR lower(extension) IN ('mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg')"
-        ),
-        "pdfs": (
-            "lower(extension) = 'pdf' "
-            "OR mime_type = 'application/pdf'"
-        ),
-        "text": (
-            "mime_type LIKE 'text/%' "
-            "OR lower(extension) IN ('txt', 'md', 'csv', 'log', 'rtf')"
-        ),
+    copy_summary = {
+        "copied": 0,
+        "failed": 0,
+        "skipped": 0,
     }
 
-    total_marked = 0
-
     try:
-        for category, type_clause in type_filters.items():
-            rows = cur.execute(
-                f"""
-                SELECT id
-                FROM files
-                WHERE is_canonical = 1
-                  AND COALESCE(marked_for_copy, 0) = 0
-                  AND COALESCE(status, '') != 'copied'
-                  AND source_path IS NOT NULL
-                  AND source_path != ''
-                  AND library_filename IS NOT NULL
-                  AND library_filename != ''
-                  AND COALESCE(size, 0) > 0
-                  AND lower(COALESCE(source_path, '')) NOT LIKE '%/.%'
-                  AND lower(COALESCE(source_path, '')) NOT LIKE '.%'
-                  AND ({type_clause})
-                ORDER BY id
-                LIMIT 10
-                """
-            ).fetchall()
+        rows = cur.execute("""
+            SELECT
+                id,
+                source_path,
+                mime_type,
+                extension,
+                library_filename,
+                marked_for_copy
+            FROM files
+            WHERE COALESCE(marked_for_copy, 0) = 1
+            ORDER BY id
+        """).fetchall()
 
-            if rows:
-                ids = [row["id"] for row in rows]
-                placeholders = ",".join("?" for _ in ids)
-                cur.execute(
-                    f"""
+        items = [dict(r) for r in rows]
+
+        for r in items:
+            file_id = r["id"]
+            source_path = r.get("source_path")
+            library_filename = r.get("library_filename")
+            mime_type = r.get("mime_type")
+            extension = r.get("extension")
+
+            try:
+                # TODO:
+                # 1. determine destination directory by type
+                # 2. create directory if needed
+                # 3. copy source_path -> destination
+                # 4. create year/location symlinks if needed
+
+                # placeholder for now
+                copied_ok = True
+
+                if copied_ok:
+                    # TODO replace with actual destination path
+                    destination_path = "/tmp/placeholder"
+
+                    cur.execute("""
+                        UPDATE files
+                        SET
+                            library_realpath = ?,
+                            copied_at = CURRENT_TIMESTAMP,
+                            status = 'copied',
+                            copy_error = NULL,
+                            marked_for_copy = 0
+                        WHERE id = ?
+                    """, (destination_path, file_id))
+
+                    copy_summary["copied"] += 1
+                else:
+                    cur.execute("""
+                        UPDATE files
+                        SET
+                            status = 'copy_failed',
+                            copy_error = ?
+                        WHERE id = ?
+                    """, ("Unknown copy failure", file_id))
+
+                    copy_summary["failed"] += 1
+
+            except Exception as file_exc:
+                cur.execute("""
                     UPDATE files
-                    SET marked_for_copy = 1
-                    WHERE id IN ({placeholders})
-                    """,
-                    ids
-                )
-                total_marked += len(ids)
+                    SET
+                        status = 'copy_failed',
+                        copy_error = ?
+                    WHERE id = ?
+                """, (str(file_exc), file_id))
+
+                copy_summary["failed"] += 1
 
         conn.commit()
 
-    except Exception as e:
+        # Reload remaining marked items for the same review page
+        rows = cur.execute("""
+            SELECT
+                id,
+                source_path,
+                mime_type,
+                extension,
+                marked_for_copy
+            FROM files
+            WHERE COALESCE(marked_for_copy, 0) = 1
+            ORDER BY id
+        """).fetchall()
+
+        items = [dict(r) for r in rows]
+        for r in items:
+            r["preview_kind"] = preview_kind(r.get("mime_type"))
+            r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
+
+        return render_template(
+            "marked_copy_review.html",
+            items=items,
+            empty_message="No files are currently marked for copy.",
+            copy_summary=copy_summary,
+        )
+
+    except Exception as exc:
         conn.rollback()
-        flash(f"Failed to select next copy batch: {e}", "error")
-        return redirect(url_for("dashboard"))
+        flash(f"Copy failed: {exc}", "error")
+        return redirect(url_for("marked_copy_review"))
+
     finally:
         conn.close()
-
-    flash(f"Marked {total_marked} files for copy.", "success")
-    return redirect(url_for("marked_copy_review"))
-    
