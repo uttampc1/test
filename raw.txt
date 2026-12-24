@@ -1,117 +1,35 @@
-@app.post("/copy-marked-files")
-def copy_marked_files():
-    conn = get_db_connection()
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
+source_path = r.get("source_path")
+library_filename = r.get("library_filename")
+mime_type = (r.get("mime_type") or "").lower()
+extension = (r.get("extension") or "").lower()
 
-    copy_summary = {
-        "copied": 0,
-        "failed": 0,
-        "skipped": 0,
-    }
+if not source_path or not os.path.isfile(source_path):
+    raise Exception("Source file missing")
 
-    try:
-        rows = cur.execute("""
-            SELECT
-                id,
-                source_path,
-                mime_type,
-                extension,
-                library_filename,
-                marked_for_copy
-            FROM files
-            WHERE COALESCE(marked_for_copy, 0) = 1
-            ORDER BY id
-        """).fetchall()
+if not library_filename:
+    raise Exception("Missing library_filename")
 
-        items = [dict(r) for r in rows]
+if mime_type.startswith("image/") or extension in ("jpg", "jpeg", "png", "gif", "bmp", "webp", "tif", "tiff", "heic"):
+    type_dir = "images"
+elif mime_type.startswith("video/") or extension in ("mp4", "mov", "avi", "mkv", "webm", "mts", "m4v"):
+    type_dir = "videos"
+elif mime_type.startswith("audio/") or extension in ("mp3", "wav", "flac", "aac", "m4a", "ogg"):
+    type_dir = "audios"
+elif extension == "pdf" or mime_type == "application/pdf":
+    type_dir = "pdfs"
+elif mime_type.startswith("text/") or extension in ("txt", "md", "csv", "log", "rtf"):
+    type_dir = "text"
+else:
+    raise Exception("Unsupported file type for copy test")
 
-        for r in items:
-            file_id = r["id"]
-            source_path = r.get("source_path")
-            library_filename = r.get("library_filename")
-            mime_type = r.get("mime_type")
-            extension = r.get("extension")
+dest_root = OUTPUT_ROOT  # set this from your config/constants
+dest_dir = os.path.join(dest_root, type_dir)
+os.makedirs(dest_dir, exist_ok=True)
 
-            try:
-                # TODO:
-                # 1. determine destination directory by type
-                # 2. create directory if needed
-                # 3. copy source_path -> destination
-                # 4. create year/location symlinks if needed
+dest_name = f"{file_id}_{library_filename}"
+destination_path = os.path.join(dest_dir, dest_name)
 
-                # placeholder for now
-                copied_ok = True
+if os.path.exists(destination_path):
+    raise Exception("Destination already exists")
 
-                if copied_ok:
-                    # TODO replace with actual destination path
-                    destination_path = "/tmp/placeholder"
-
-                    cur.execute("""
-                        UPDATE files
-                        SET
-                            library_realpath = ?,
-                            copied_at = CURRENT_TIMESTAMP,
-                            status = 'copied',
-                            copy_error = NULL,
-                            marked_for_copy = 0
-                        WHERE id = ?
-                    """, (destination_path, file_id))
-
-                    copy_summary["copied"] += 1
-                else:
-                    cur.execute("""
-                        UPDATE files
-                        SET
-                            status = 'copy_failed',
-                            copy_error = ?
-                        WHERE id = ?
-                    """, ("Unknown copy failure", file_id))
-
-                    copy_summary["failed"] += 1
-
-            except Exception as file_exc:
-                cur.execute("""
-                    UPDATE files
-                    SET
-                        status = 'copy_failed',
-                        copy_error = ?
-                    WHERE id = ?
-                """, (str(file_exc), file_id))
-
-                copy_summary["failed"] += 1
-
-        conn.commit()
-
-        # Reload remaining marked items for the same review page
-        rows = cur.execute("""
-            SELECT
-                id,
-                source_path,
-                mime_type,
-                extension,
-                marked_for_copy
-            FROM files
-            WHERE COALESCE(marked_for_copy, 0) = 1
-            ORDER BY id
-        """).fetchall()
-
-        items = [dict(r) for r in rows]
-        for r in items:
-            r["preview_kind"] = preview_kind(r.get("mime_type"))
-            r["preview_label"] = preview_label(r.get("mime_type"), r.get("extension"))
-
-        return render_template(
-            "marked_copy_review.html",
-            items=items,
-            empty_message="No files are currently marked for copy.",
-            copy_summary=copy_summary,
-        )
-
-    except Exception as exc:
-        conn.rollback()
-        flash(f"Copy failed: {exc}", "error")
-        return redirect(url_for("marked_copy_review"))
-
-    finally:
-        conn.close()
+shutil.copy2(source_path, destination_path)
